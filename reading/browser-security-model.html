@@ -1,0 +1,702 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The browser security model: same-origin policy, CORS, CSRF, XSS and CSP · The Daily Commit</title>
+  <meta name="description" content="How browsers decide what one website may do to another, and how backend engineers should defend their apps. Covers origins vs sites, the same-origin policy and what it does and doesn&#x27;t block, CORS (simple vs preflighted requests, credentials, common misconfigurations), CSRF and why SameSite cookies changed the picture in 2020, cookie attributes and prefixes, XSS in its reflected, stored and DOM forms, output encoding and sanitization, Content Security Policy and why allowlist policies mostly failed, strict nonce-based CSP, Trusted Types, Fetch Metadata and cross-origin isolation headers, clickjacking, and a checklist for an API backend.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>The browser security model: same-origin policy, CORS, CSRF, XSS and CSP</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>19 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#origins-and-sites">Origins and sites</a><a href="#the-same-origin-policy-what-it-blocks-and-what-it-doesnt">The
+same-origin policy: what it blocks and what it doesn’t</a><a href="#cors-letting-chosen-origins-read-responses">CORS: letting
+chosen origins read responses</a><a href="#csrf-and-samesite-cookies">CSRF and SameSite cookies</a><a href="#xss-running-code-inside-your-origin">XSS: running code inside
+your origin</a><a href="#content-security-policy">Content Security Policy</a><a href="#framing-isolation-and-other-headers">Framing, isolation and
+other headers</a><a href="#tokens-in-the-browser-cookies-or-localstorage">Tokens in the
+browser: cookies or localStorage?</a><a href="#a-checklist-for-backend-engineers">A checklist for backend
+engineers</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 19 min left</div>
+      </nav>
+      <article class="article" data-slug="browser-security-model" data-minutes="19">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/security.html">Security</a> · November 30, 2026 · 19 min</div>
+        <h1>The browser security model: same-origin policy, CORS, CSRF, XSS and CSP</h1>
+        <p class="dek">How browsers decide what one website may do to another, and how backend engineers should defend their apps. Covers origins vs sites, the same-origin policy and what it does and doesn&#x27;t block, CORS (simple vs preflighted requests, credentials, common misconfigurations), CSRF and why SameSite cookies changed the picture in 2020, cookie attributes and prefixes, XSS in its reflected, stored and DOM forms, output encoding and sanitization, Content Security Policy and why allowlist policies mostly failed, strict nonce-based CSP, Trusted Types, Fetch Metadata and cross-origin isolation headers, clickjacking, and a checklist for an API backend.</p>
+<p>Every time you open a browser tab, you run code from strangers. A
+news site’s ads, a forum’s embedded widgets, a page you clicked from a
+search result: all of it executes in the same browser where you’re
+logged in to your bank, your email and your company’s admin console.
+What keeps a page on <code>evil.example</code> from reading your inbox
+or moving money out of your account is a set of rules built into
+browsers over 30 years: the same-origin policy, cookie rules, CORS, and
+newer opt-in headers such as Content Security Policy. Much of this is
+the browser’s job, but nearly all of it depends on the server sending
+the right headers and building endpoints the right way. Backend
+engineers get it wrong in predictable ways: a CORS configuration that
+reflects any origin with credentials, a state-changing GET endpoint, a
+session cookie without <code>SameSite</code>, a CSP so permissive it
+does nothing. The OWASP Top 10 2025 still ranks injection, which
+includes cross-site scripting, fifth, and XSS alone accounts for more
+than 30,000 CVEs. This piece explains how the model works, which attack
+each mechanism stops (and which it doesn’t), and what a backend should
+send.</p>
+<h2 id="origins-and-sites">1. Origins and sites</h2>
+<p>Two definitions sit underneath everything else.</p>
+<p>An <strong>origin</strong> is the triple <strong>(scheme, host,
+port)</strong>. <code>https://app.example.com</code> and
+<code>https://app.example.com:443/settings</code> are the same origin
+(443 is the default port for https). These are all <em>different</em>
+origins from it:</p>
+<ul>
+<li><code>http://app.example.com</code> (different scheme)</li>
+<li><code>https://api.example.com</code> (different host)</li>
+<li><code>https://app.example.com:8443</code> (different port)</li>
+</ul>
+<p>A <strong>site</strong> is coarser: the scheme plus the
+<strong>registrable domain</strong>, also called eTLD+1 (“effective
+top-level domain plus one label”). The effective TLD comes from the
+Public Suffix List, which records suffixes under which anyone can
+register names: <code>com</code>, <code>co.uk</code>, and also hosting
+suffixes like <code>github.io</code>. So <code>app.example.com</code>
+and <code>api.example.com</code> are <strong>same-site but
+cross-origin</strong>; <code>alice.github.io</code> and
+<code>bob.github.io</code> are <strong>cross-site</strong>, because
+<code>github.io</code> is a public suffix. Browsers now use “schemeful”
+same-site, so <code>http://example.com</code> and
+<code>https://example.com</code> count as different sites.</p>
+<p>Why two notions? <strong>Origins</strong> decide what JavaScript can
+read and access. <strong>Sites</strong> decide when cookies are attached
+under <code>SameSite</code> rules. A common mistake is to assume that
+because two hosts belong to your company they trust each other in every
+way. To the browser, a subdomain is a different origin, but it is the
+same site, so a compromised or user-controlled subdomain
+(<code>user-content.example.com</code>) can still have its requests
+treated as same-site. That’s one reason companies host user content on a
+separate registrable domain, such as <code>googleusercontent.com</code>
+or <code>githubusercontent.com</code>.</p>
+<h2 id="the-same-origin-policy-what-it-blocks-and-what-it-doesnt">2. The
+same-origin policy: what it blocks and what it doesn’t</h2>
+<p>The <strong>same-origin policy (SOP)</strong>, introduced by Netscape
+in the mid-1990s, is the browser’s base rule: <strong>a script from one
+origin can’t read data from another origin.</strong> A script on
+<code>evil.example</code> can’t read the DOM of a
+<code>bank.example</code> iframe, can’t read the response of a
+<code>fetch</code> to <code>bank.example</code>, and can’t read
+<code>bank.example</code>’s cookies or <code>localStorage</code>.</p>
+<p>The single most important point about the SOP is what it does
+<strong>not</strong> do: <strong>it doesn’t stop a page from
+<em>sending</em> requests to other origins.</strong> The web was built
+on cross-origin embedding: <code>&lt;img src&gt;</code>,
+<code>&lt;script src&gt;</code>,
+<code>&lt;link rel=stylesheet&gt;</code>, <code>&lt;iframe&gt;</code>,
+and <code>&lt;form action&gt;</code> pointing anywhere. These all make
+requests, and historically the browser attached the target site’s
+cookies to them. The SOP only stops the sending page from
+<em>reading</em> the response (with some leaks, such as an image’s
+dimensions or whether a script loaded).</p>
+<p>So, roughly:</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Action from <code>evil.example</code></th>
+<th>Allowed by default?</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Submit a form to <code>bank.example</code></td>
+<td>Yes</td>
+</tr>
+<tr class="even">
+<td>Load an image or script from <code>bank.example</code></td>
+<td>Yes (embedding)</td>
+</tr>
+<tr class="odd">
+<td><code>fetch()</code> a simple request to
+<code>bank.example</code></td>
+<td>Request is sent; response is unreadable</td>
+</tr>
+<tr class="even">
+<td>Read <code>bank.example</code>’s response body</td>
+<td>No (unless CORS allows)</td>
+</tr>
+<tr class="odd">
+<td>Read <code>bank.example</code>’s DOM in an iframe</td>
+<td>No</td>
+</tr>
+<tr class="even">
+<td>Read <code>bank.example</code>’s cookies</td>
+<td>No</td>
+</tr>
+</tbody>
+</table>
+<p>Two of the classic web attacks fall straight out of this:
+<strong>CSRF</strong> exploits the fact that requests are <em>sent</em>
+with cookies, and <strong>XSS</strong> gets around the SOP by running
+the attacker’s code <em>inside</em> the target origin, where the policy
+doesn’t apply. CORS, meanwhile, is a controlled way to relax the SOP’s
+reading restriction.</p>
+<h2 id="cors-letting-chosen-origins-read-responses">3. CORS: letting
+chosen origins read responses</h2>
+<p><strong>Cross-Origin Resource Sharing (CORS)</strong> lets a server
+say, with response headers, “these other origins may read my responses.”
+It’s needed whenever a single-page app on <code>app.example.com</code>
+calls an API on <code>api.example.com</code>, since those are different
+origins.</p>
+<h3 id="simple-requests">Simple requests</h3>
+<p>A request is “simple” if it uses <code>GET</code>, <code>HEAD</code>
+or <code>POST</code>, only sets a short list of safe headers, and (for
+<code>POST</code>) uses one of three content types that HTML forms can
+produce: <code>application/x-www-form-urlencoded</code>,
+<code>multipart/form-data</code> or <code>text/plain</code>. Simple
+requests are things a plain HTML form could already send before CORS
+existed, so the browser <strong>sends them immediately</strong>, with an
+<code>Origin</code> header. When the response comes back, the browser
+checks for <code>Access-Control-Allow-Origin</code>. If the header
+doesn’t allow the calling origin, the script just can’t read the
+response. <strong>The server has still processed the
+request.</strong></p>
+<h3 id="preflighted-requests">Preflighted requests</h3>
+<p>Anything else (a <code>PUT</code> or <code>DELETE</code>, a custom
+header such as <code>Authorization</code> or
+<code>X-Requested-With</code>, or
+<code>Content-Type: application/json</code>) triggers a
+<strong>preflight</strong>. Before sending the real request, the browser
+sends an <code>OPTIONS</code> request with
+<code>Access-Control-Request-Method</code> and
+<code>Access-Control-Request-Headers</code>, and the server must reply
+with matching <code>Access-Control-Allow-Methods</code> and
+<code>Access-Control-Allow-Headers</code>. Only if the preflight
+succeeds does the browser send the real request.
+<code>Access-Control-Max-Age</code> lets the browser cache the preflight
+result so it isn’t repeated on every call.</p>
+<p>This is why requiring <code>Content-Type: application/json</code> on
+state-changing endpoints is a useful (but not complete) defense: a
+cross-site HTML form can’t produce that content type, and a cross-site
+<code>fetch</code> with it needs a preflight that your server won’t
+approve.</p>
+<h3 id="credentials">Credentials</h3>
+<p>By default, cross-origin <code>fetch</code> doesn’t send cookies.
+With <code>credentials: 'include'</code>, it does, and the browser only
+exposes the response if the server replies with
+<strong><code>Access-Control-Allow-Credentials: true</code></strong> and
+an <strong>exact origin</strong> in
+<code>Access-Control-Allow-Origin</code>. The wildcard <code>*</code>
+isn’t allowed with credentials, which is a deliberate safety catch.</p>
+<h3 id="how-cors-goes-wrong">How CORS goes wrong</h3>
+<p>The common misconfigurations are all ways of defeating that safety
+catch:</p>
+<ul>
+<li><strong>Reflecting the <code>Origin</code> header</strong> into
+<code>Access-Control-Allow-Origin</code> with credentials allowed. This
+lets <em>any</em> site read authenticated responses, which is equivalent
+to switching off the SOP for your API.</li>
+<li><strong>Loose matching</strong>, such as checking that the origin
+<em>ends with</em> <code>example.com</code> (which matches
+<code>evilexample.com</code>) or <em>contains</em> it (matching
+<code>example.com.evil.net</code>).</li>
+<li><strong>Allowing <code>null</code>.</strong> Sandboxed iframes and
+some redirects send <code>Origin: null</code>, and an attacker can
+produce that deliberately.</li>
+<li><strong>Trusting all subdomains</strong>, which makes every
+subdomain takeover or XSS on any subdomain a way to read your API.</li>
+<li>Forgetting <strong><code>Vary: Origin</code></strong> when the
+allowed origin varies, so a CDN caches one origin’s CORS headers and
+serves them to another.</li>
+</ul>
+<p>The fix is an explicit allowlist of exact origins, compared as whole
+strings. And remember: <strong>CORS controls reading, not
+sending.</strong> It’s not a defense against CSRF.</p>
+<h2 id="csrf-and-samesite-cookies">4. CSRF and SameSite cookies</h2>
+<p><strong>Cross-site request forgery (CSRF)</strong> is the attack
+where a page on <code>evil.example</code> makes the victim’s browser
+send a request to <code>bank.example</code>, and the browser helpfully
+attaches the bank’s session cookie. If <code>POST /transfer</code>
+accepts the request on the strength of the cookie alone, the transfer
+happens. The attacker never sees the response and doesn’t need to.</p>
+<figure class="diagram"><svg viewBox="0 0 760 360" role="img" aria-label="A cross-site request from an attacker page to a bank passes three independent checks: whether the browser attaches cookies, whether the server accepts the request, and whether the browser lets the page read the response" font-size="13"><defs><marker id="cs1130" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs><text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">One cross-site request, three separate questions</text><text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">A page on evil.example makes the browser send a request to bank.example, where the user is logged in.</text><rect x="24" y="76" width="160" height="60" rx="8" fill="var(--cds-chart-categorical-4)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-4)" stroke-width="1.25"></rect><text x="104" y="100" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">evil.example</text><text x="104" y="118" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">form, fetch, img, iframe</text><line x1="186" y1="106" x2="574" y2="106" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#cs1130)"></line><text x="380" y="98" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">POST /transfer (sent by the user's browser)</text><rect x="576" y="76" width="160" height="60" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect><text x="656" y="100" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">bank.example</text><text x="656" y="118" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">session cookie set</text><rect x="24" y="160" width="226" height="118" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect><text x="137" y="182" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">1. Attach cookies?</text><text x="137" y="200" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Browser decides, by SameSite</text><text x="38" y="222" font-size="11" fill="var(--cds-text-secondary)">Strict: never cross-site</text><text x="38" y="238" font-size="11" fill="var(--cds-text-secondary)">Lax: only top-level GET navigation</text><text x="38" y="254" font-size="11" fill="var(--cds-text-secondary)">None; Secure: always</text><text x="38" y="270" font-size="11" fill="var(--cds-text-primary)">Stops most CSRF</text><rect x="267" y="160" width="226" height="118" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect><text x="380" y="182" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">2. Accept the request?</text><text x="380" y="200" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Server decides</text><text x="281" y="222" font-size="11" fill="var(--cds-text-secondary)">CSRF token matches session</text><text x="281" y="238" font-size="11" fill="var(--cds-text-secondary)">Origin / Sec-Fetch-Site check</text><text x="281" y="254" font-size="11" fill="var(--cds-text-secondary)">Requires JSON content type</text><text x="281" y="270" font-size="11" fill="var(--cds-text-primary)">Defense in depth for CSRF</text><rect x="510" y="160" width="226" height="118" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect><text x="623" y="182" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">3. Let the page read it?</text><text x="623" y="200" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Browser decides, by SOP + CORS</text><text x="524" y="222" font-size="11" fill="var(--cds-text-secondary)">Default: response is opaque</text><text x="524" y="238" font-size="11" fill="var(--cds-text-secondary)">Access-Control-Allow-Origin</text><text x="524" y="254" font-size="11" fill="var(--cds-text-secondary)">opens it to listed origins</text><text x="524" y="270" font-size="11" fill="var(--cds-text-primary)">Stops data theft, not CSRF</text><text x="24" y="308" font-size="11.5" fill="var(--cds-text-secondary)">Check 3 happens after the server has already acted. The same-origin policy hides the response; it does not stop the request.</text><text x="24" y="326" font-size="11.5" fill="var(--cds-text-secondary)">That is why CORS is not a CSRF defense, and why a "simple" cross-site form POST can still change state.</text><text x="24" y="344" font-size="11.5" fill="var(--cds-text-secondary)">XSS defeats all three: script running on bank.example is same-origin, so CSP is the separate layer for it.</text></svg></figure>
+<h3 id="traditional-defenses">Traditional defenses</h3>
+<ul>
+<li><strong>Synchronizer token pattern.</strong> The server puts a
+random token in each form (or exposes it to the SPA) and checks that
+state-changing requests include it. A cross-site page can’t read the
+token because of the SOP, so it can’t include it.</li>
+<li><strong>Double-submit cookie.</strong> The token is in both a cookie
+and a request header or field, and the server checks that they match.
+It’s stateless, but it’s weaker if an attacker can write cookies for
+your domain (for example from a vulnerable subdomain). The signed
+variant ties the token to the session to close that gap.</li>
+<li><strong>Checking <code>Origin</code></strong> (or, failing that,
+<code>Referer</code>) on state-changing requests against an
+allowlist.</li>
+<li><strong>Never changing state on GET.</strong> <code>GET</code>
+requests are sent by <code>&lt;img&gt;</code> tags, link prefetchers and
+crawlers; they must be safe.</li>
+</ul>
+<h3 id="samesite">SameSite</h3>
+<p>The <code>SameSite</code> cookie attribute moved the main defense
+into the browser. It tells the browser when to attach a cookie to a
+<strong>cross-site</strong> request:</p>
+<ul>
+<li><strong><code>Strict</code>:</strong> never on cross-site requests,
+including following a link from another site. That’s very safe, but
+users arriving from an email link appear logged out.</li>
+<li><strong><code>Lax</code>:</strong> on cross-site requests only for
+<strong>top-level navigations with safe methods</strong> (clicking a
+link, a <code>GET</code> that changes the address bar). Not on
+cross-site <code>POST</code>, <code>fetch</code>, iframes or
+images.</li>
+<li><strong><code>None</code>:</strong> always sent, as before. Browsers
+require <code>Secure</code> with it.</li>
+</ul>
+<p>In February 2020, with Chrome 80, Google began treating cookies
+<strong>without a <code>SameSite</code> attribute as
+<code>Lax</code></strong> by default, rolling it out gradually to users
+over the following months, and made cookies marked
+<code>SameSite=None</code> usable cross-site only if they are also
+<code>Secure</code>. To avoid breaking single sign-on flows that relied
+on cross-site POSTs, Chrome added a temporary “Lax+POST” exception: a
+cookie <strong>at most two minutes old</strong> without an explicit
+SameSite attribute is still sent on a top-level cross-site POST. The
+Chromium FAQ describes it as temporary and recommends setting
+<code>SameSite=None; Secure</code> explicitly where needed.</p>
+<p>Lax-by-default removed a huge class of CSRF bugs, but don’t treat it
+as complete:</p>
+<ul>
+<li><strong>Same-site isn’t same-origin.</strong> A request from
+<code>evil.user-content.example.com</code> to
+<code>app.example.com</code> is same-site, so SameSite doesn’t stop
+it.</li>
+<li><strong>State-changing GETs</strong> are still exposed to top-level
+navigation under <code>Lax</code>.</li>
+<li><strong>Browser behavior differs</strong> in details, and cookies
+explicitly set to <code>None</code> (common for embedded widgets and
+SSO) get no protection.</li>
+<li>The Lax+POST window still applies to new cookies without an explicit
+attribute.</li>
+</ul>
+<p>The current OWASP guidance is to set <code>SameSite</code> explicitly
+and still use a token-based or <code>Origin</code>-checking defense for
+state-changing requests.</p>
+<h3 id="cookie-attributes-worth-setting">Cookie attributes worth
+setting</h3>
+<p>For a session cookie, the defaults to aim for are:</p>
+<pre class="text"><code>Set-Cookie: __Host-session=...; Path=/; Secure; HttpOnly; SameSite=Lax</code></pre>
+<ul>
+<li><strong><code>Secure</code>:</strong> only sent over HTTPS.</li>
+<li><strong><code>HttpOnly</code>:</strong> not readable from
+JavaScript, so an XSS bug can’t simply steal it. (It can still make
+requests that carry it, so HttpOnly limits damage rather than preventing
+it.)</li>
+<li><strong><code>SameSite=Lax</code></strong> or
+<code>Strict</code>.</li>
+<li><strong>The <code>__Host-</code> prefix:</strong> the browser only
+accepts the cookie if it has <code>Secure</code>, <code>Path=/</code>
+and <em>no</em> <code>Domain</code> attribute. That pins it to exactly
+one host, so a sibling subdomain can’t overwrite it.
+(<code>__Secure-</code> is the weaker prefix that only requires
+<code>Secure</code>.)</li>
+</ul>
+<h3 id="fetch-metadata">Fetch Metadata</h3>
+<p>Modern browsers also send <strong><code>Sec-Fetch-*</code> request
+headers</strong> that describe the context of each request:
+<code>Sec-Fetch-Site</code> (<code>same-origin</code>,
+<code>same-site</code>, <code>cross-site</code> or <code>none</code>),
+<code>Sec-Fetch-Mode</code> (<code>navigate</code>, <code>cors</code>,
+<code>no-cors</code>…) and <code>Sec-Fetch-Dest</code>
+(<code>document</code>, <code>image</code>, <code>script</code>…). Pages
+can’t forge these. A server can use them for a <strong>resource
+isolation policy</strong>: reject cross-site requests to anything except
+top-level navigations and endpoints that are meant to be public. This
+blocks CSRF and several cross-site leak attacks with a few lines of
+middleware, and is a good complement to tokens.</p>
+<h2 id="xss-running-code-inside-your-origin">5. XSS: running code inside
+your origin</h2>
+<p><strong>Cross-site scripting (XSS)</strong> happens when an attacker
+gets their JavaScript to run in your origin. Once it runs there, the SOP
+no longer protects you, because the script <em>is</em> your origin. It
+can read the page, make authenticated requests, read CSRF tokens and
+capture keystrokes. That’s why XSS is so serious, and why it remains one
+of the most common web vulnerabilities: OWASP’s 2025 data counts more
+than 30,000 CVEs for XSS, compared with more than 14,000 for SQL
+injection.</p>
+<p>The three classic forms:</p>
+<ul>
+<li><strong>Reflected XSS:</strong> input from the request is echoed
+into the response without encoding, for example
+<code>?q=&lt;script&gt;...&lt;/script&gt;</code> rendered as “Results
+for: …”. The attacker sends the victim a crafted link.</li>
+<li><strong>Stored XSS:</strong> malicious input is saved (a comment, a
+profile name, a support ticket) and rendered to other users later, often
+including administrators.</li>
+<li><strong>DOM-based XSS:</strong> the server isn’t involved.
+Client-side JavaScript takes attacker-influenced data (the URL fragment,
+<code>postMessage</code> data, a value from an API) and passes it to a
+dangerous <strong>sink</strong> such as <code>innerHTML</code>,
+<code>document.write</code>, <code>eval</code>, <code>setTimeout</code>
+with a string, or a <code>javascript:</code> URL in
+<code>href</code>.</li>
+</ul>
+<h3 id="the-primary-defenses">The primary defenses</h3>
+<ol type="1">
+<li><strong>Context-aware output encoding.</strong> The same data needs
+different escaping depending on where it goes: HTML body, an HTML
+attribute, a JavaScript string, a URL, CSS. Modern template engines and
+frameworks (React, Angular, Vue, Jinja2 with autoescape, Go’s
+<code>html/template</code>) escape by default for the HTML context. Most
+real XSS bugs today come from the <strong>escape hatches</strong>:
+<code>dangerouslySetInnerHTML</code>, <code>v-html</code>,
+<code>| safe</code>, <code>bypassSecurityTrustHtml</code>, or building
+HTML strings by hand.</li>
+<li><strong>Sanitize when you must accept HTML.</strong> For rich text,
+use a well-maintained sanitizer such as DOMPurify with an allowlist of
+tags and attributes. Never write your own regex-based sanitizer.</li>
+<li><strong>Validate URLs.</strong> Encoding doesn’t protect
+<code>href="javascript:alert(1)"</code>. Allow only <code>http:</code>
+and <code>https:</code> (and maybe <code>mailto:</code>) schemes for
+user-supplied links.</li>
+<li><strong>Treat API responses as data.</strong> Serve JSON with
+<code>Content-Type: application/json</code> and
+<code>X-Content-Type-Options: nosniff</code>, so a browser won’t
+interpret it as HTML.</li>
+</ol>
+<p>These prevent XSS. The next two sections are about limiting the
+damage when prevention fails somewhere.</p>
+<h2 id="content-security-policy">6. Content Security Policy</h2>
+<p><strong>Content Security Policy (CSP)</strong> is a response header
+that tells the browser which sources of content the page is allowed to
+use, most importantly which scripts may run. Even if an attacker injects
+<code>&lt;script&gt;</code> into the page, a good CSP stops it from
+executing.</p>
+<h3 id="why-allowlist-csps-mostly-failed">Why allowlist CSPs mostly
+failed</h3>
+<p>The original style of CSP listed trusted domains:</p>
+<pre class="text"><code>Content-Security-Policy: script-src &#39;self&#39; https://cdn.example.net https://www.googleapis.com</code></pre>
+<p>In 2016, Google researchers analysed CSP deployments found while
+crawling over a billion domains and concluded that <strong>95% of
+deployed policies were ineffective against XSS</strong>. Of the 15
+domains most commonly allowlisted for scripts, 14 hosted content that
+could be used to bypass the policy, such as JSONP endpoints that echo a
+callback name, or old versions of AngularJS that evaluate template
+expressions. If the attacker can make an allowlisted domain serve their
+code, the allowlist doesn’t help. Many policies also included
+<code>'unsafe-inline'</code>, which allows any inline script and defeats
+the main purpose.</p>
+<h3 id="strict-csp">Strict CSP</h3>
+<p>The recommended approach since then is a <strong>strict CSP</strong>
+based on nonces or hashes rather than domains. The nonce-based version,
+as given by web.dev:</p>
+<pre class="text"><code>Content-Security-Policy:
+  script-src &#39;nonce-{RANDOM}&#39; &#39;strict-dynamic&#39;;
+  object-src &#39;none&#39;;
+  base-uri &#39;none&#39;;</code></pre>
+<ul>
+<li><strong><code>'nonce-{RANDOM}'</code>:</strong> the server generates
+a fresh random value for every response (at least 128 bits,
+base64-encoded) and puts it on each legitimate
+<code>&lt;script nonce="..."&gt;</code> tag. Injected scripts don’t know
+the nonce, so they don’t run. A nonce reused across responses, or cached
+in a CDN, is useless.</li>
+<li><strong><code>'strict-dynamic'</code>:</strong> scripts that a
+trusted (nonced) script loads at runtime are also trusted. This makes
+most third-party libraries and tag managers work without listing their
+domains.</li>
+<li><strong><code>object-src 'none'</code>:</strong> disables plugins
+like Flash, an old bypass route.</li>
+<li><strong><code>base-uri 'none'</code>:</strong> blocks injected
+<code>&lt;base&gt;</code> tags that would redirect relative script
+URLs.</li>
+</ul>
+<p>For static or cached pages where you can’t generate a nonce per
+response, the <strong>hash-based</strong> version lists
+<code>'sha256-...'</code> hashes of the allowed inline scripts
+instead.</p>
+<p>Practical notes:</p>
+<ul>
+<li><strong>Inline event handlers</strong> (<code>onclick="..."</code>)
+and <code>javascript:</code> URLs don’t work under a strict CSP.
+Rewriting them to <code>addEventListener</code> is usually the main
+migration cost.</li>
+<li>Roll out with
+<strong><code>Content-Security-Policy-Report-Only</code></strong> first
+and collect violation reports (with <code>report-to</code>), then
+enforce.</li>
+<li>Other useful directives: <code>frame-ancestors</code> to control
+framing (see below), <code>form-action</code> to restrict where forms
+can submit, and <code>upgrade-insecure-requests</code>.</li>
+<li>CSP is <strong>defense in depth</strong>. It reduces the impact of
+an XSS bug; it doesn’t make output encoding unnecessary.</li>
+</ul>
+<h3 id="trusted-types">Trusted Types</h3>
+<p>A strict CSP stops injected <code>&lt;script&gt;</code> tags, but DOM
+XSS through sinks like <code>innerHTML</code> can still be a problem.
+<strong>Trusted Types</strong>, enabled with the CSP directive
+<code>require-trusted-types-for 'script'</code>, makes the browser
+reject plain strings passed to dangerous DOM sinks. Code must pass a
+typed object created by a named <strong>policy</strong> (for example one
+that runs DOMPurify). This shrinks the code you need to review from
+“every <code>innerHTML</code> anywhere” to “the few policy functions.”
+Google has reported large reductions in DOM XSS in applications that
+adopted it. It’s supported in Chromium-based browsers, with support in
+other browsers more recent, so it’s usually enforced alongside other
+defenses.</p>
+<h2 id="framing-isolation-and-other-headers">7. Framing, isolation and
+other headers</h2>
+<p>A few more headers complete the picture:</p>
+<ul>
+<li><strong>Clickjacking</strong> is when an attacker loads your page in
+an invisible iframe and tricks the user into clicking buttons on it.
+Prevent it with <strong>CSP <code>frame-ancestors 'none'</code></strong>
+(or a list of allowed parents). The older
+<code>X-Frame-Options: DENY</code> does the same and is still worth
+sending for old browsers.</li>
+<li><strong><code>Strict-Transport-Security</code></strong> (HSTS) makes
+the browser use HTTPS for your domain for a set period, preventing
+downgrade to HTTP and cookie theft on hostile networks. With
+<code>includeSubDomains</code> and <code>preload</code>, it covers every
+subdomain and is built into browsers.</li>
+<li><strong><code>Referrer-Policy: strict-origin-when-cross-origin</code></strong>
+(now the default in major browsers) stops full URLs, which may include
+tokens or IDs, from leaking to other sites.</li>
+<li><strong>Cross-origin isolation.</strong> After the 2018 Spectre
+attacks showed that a page could read memory in its own process using
+precise timers, browsers moved to process-per-site isolation and
+restricted powerful features. Three headers let a site opt in to
+stronger isolation:
+<ul>
+<li><strong><code>Cross-Origin-Opener-Policy: same-origin</code></strong>
+(COOP) severs the link between your window and cross-origin windows that
+opened it or that it opened.</li>
+<li><strong><code>Cross-Origin-Embedder-Policy: require-corp</code></strong>
+(COEP) makes your page load only cross-origin resources that explicitly
+allow it.</li>
+<li><strong><code>Cross-Origin-Resource-Policy</code></strong> (CORP) is
+set on a resource to say which origins or sites may embed it. With COOP
+and COEP together, a page becomes “cross-origin isolated” and gets
+access to features such as <code>SharedArrayBuffer</code>. CORP is
+useful on its own for APIs and private resources:
+<code>Cross-Origin-Resource-Policy: same-site</code> stops other sites
+from even embedding the response.</li>
+</ul></li>
+<li><strong><code>X-Content-Type-Options: nosniff</code></strong> stops
+browsers from guessing content types, so a user-uploaded file served as
+<code>text/plain</code> won’t be run as HTML or script.</li>
+</ul>
+<h2 id="tokens-in-the-browser-cookies-or-localstorage">8. Tokens in the
+browser: cookies or localStorage?</h2>
+<p>A recurring argument is where a single-page app should keep its
+credentials. The trade-off follows directly from the sections above:</p>
+<ul>
+<li><strong>Tokens in <code>localStorage</code></strong> (sent in an
+<code>Authorization</code> header) are immune to CSRF, since the browser
+never attaches them automatically. But any XSS can read and exfiltrate
+them, and use them from the attacker’s machine for as long as they’re
+valid.</li>
+<li><strong><code>HttpOnly</code> cookies</strong> can’t be read by
+script, so XSS can’t steal them, but they’re sent automatically, so you
+need CSRF defenses (SameSite plus tokens or Origin checks).</li>
+</ul>
+<p>Most security guidance, including the IETF’s draft on OAuth for
+browser-based apps, now favors keeping long-lived tokens out of
+JavaScript entirely. The <strong>backend-for-frontend (BFF)</strong>
+pattern does this: a server-side component holds the OAuth tokens and
+gives the browser only an <code>HttpOnly</code>, <code>SameSite</code>,
+<code>__Host-</code> session cookie. XSS is still serious under this
+pattern (the attacker can act as the user while the page is open), but
+it can’t steal credentials that keep working afterwards.</p>
+<h2 id="a-checklist-for-backend-engineers">9. A checklist for backend
+engineers</h2>
+<p>For an app or API that browsers call:</p>
+<ol type="1">
+<li><strong>Never change state on GET.</strong> Use POST, PUT, PATCH or
+DELETE.</li>
+<li><strong>Session cookies:</strong> <code>__Host-</code> prefix,
+<code>Secure</code>, <code>HttpOnly</code>, explicit
+<code>SameSite=Lax</code> (or <code>Strict</code>). Avoid
+<code>SameSite=None</code> unless you really need cross-site use.</li>
+<li><strong>CSRF:</strong> a token or <code>Origin</code> check on
+state-changing requests, plus a Fetch Metadata policy rejecting
+unexpected cross-site requests. Require <code>application/json</code> on
+JSON endpoints.</li>
+<li><strong>CORS:</strong> an exact allowlist of origins; never reflect
+arbitrary origins with credentials; never allow <code>null</code>; send
+<code>Vary: Origin</code>; keep the allowed methods and headers
+minimal.</li>
+<li><strong>XSS:</strong> framework auto-escaping everywhere, review
+every escape hatch, sanitize rich text with a maintained library,
+validate URL schemes.</li>
+<li><strong>CSP:</strong> a strict nonce- or hash-based policy with
+<code>object-src 'none'</code> and <code>base-uri 'none'</code>, rolled
+out via report-only. Consider Trusted Types.</li>
+<li><strong>Framing:</strong> <code>frame-ancestors 'none'</code> unless
+you need to be embedded.</li>
+<li><strong>Transport and sniffing:</strong> HSTS,
+<code>X-Content-Type-Options: nosniff</code>, correct
+<code>Content-Type</code> on every response.</li>
+<li><strong>Separate origins for untrusted content:</strong> serve user
+uploads and user-generated HTML from a different registrable
+domain.</li>
+<li><strong>Test it.</strong> Automated scanners catch missing headers;
+code review and penetration testing catch logic flaws like
+reflected-origin CORS. Check headers in production, since proxies and
+CDNs sometimes strip or override them.</li>
+</ol>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>An <strong>origin</strong> is (scheme, host, port); a
+<strong>site</strong> is scheme plus registrable domain (eTLD+1).
+Origins govern reading; sites govern cookies under SameSite.</li>
+<li>The <strong>same-origin policy stops reading, not sending.</strong>
+Cross-site forms, images and simple requests still reach your
+server.</li>
+<li><strong>CORS</strong> relaxes the reading restriction for chosen
+origins. Non-simple requests are <strong>preflighted</strong>;
+credentials require an <strong>exact origin</strong>, never
+<code>*</code>. Reflecting arbitrary origins with credentials disables
+the SOP for your API. <strong>CORS is not a CSRF defense.</strong></li>
+<li><strong>CSRF</strong> abuses automatically attached cookies. Since
+<strong>Chrome 80 (February 2020)</strong>, cookies without SameSite
+default to <strong>Lax</strong>, and <code>SameSite=None</code> requires
+<code>Secure</code>; a temporary <strong>two-minute Lax+POST</strong>
+exception exists. Still use tokens or <code>Origin</code>/Fetch Metadata
+checks, since same-site isn’t same-origin.</li>
+<li>Session cookies should be <strong><code>__Host-</code>,
+<code>Secure</code>, <code>HttpOnly</code>,
+<code>SameSite</code></strong>.</li>
+<li><strong>XSS</strong> runs attacker code inside your origin,
+bypassing everything else. OWASP 2025 ranks injection (including XSS)
+<strong>#5</strong>, with <strong>30k+ XSS CVEs</strong>. Rely on
+auto-escaping, audit escape hatches, sanitize HTML, validate URL
+schemes.</li>
+<li>Google found <strong>95% of CSP deployments ineffective</strong> in
+2016. Use a <strong>strict CSP</strong> (nonce or hash +
+<code>'strict-dynamic'</code>, <code>object-src 'none'</code>,
+<code>base-uri 'none'</code>), and consider <strong>Trusted
+Types</strong> for DOM XSS.</li>
+<li>Add <strong><code>frame-ancestors</code></strong>,
+<strong>HSTS</strong>, <strong><code>nosniff</code></strong>, and
+consider <strong>COOP/COEP/CORP</strong> for isolation.</li>
+<li>Keep long-lived tokens <strong>out of JavaScript</strong>; the
+<strong>BFF pattern</strong> gives the browser only an HttpOnly session
+cookie.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Your API at <code>api.example.com</code> serves an SPA at
+<code>app.example.com</code> and uses cookie sessions. Write down the
+exact CORS, cookie and CSRF configuration you’d use, and explain why
+each piece is needed.</li>
+<li>A teammate says “we have CORS configured, so we’re safe from CSRF.”
+What would you show them to explain the gap?</li>
+<li>Your support tool renders customer-submitted HTML in tickets that
+admins read. List the layers of defense you’d put in place, from input
+to rendering.</li>
+<li>Which parts of your current front end would break under a strict
+CSP? How would you plan the migration?</li>
+<li>Should an SPA keep access tokens in <code>localStorage</code>, in
+memory, or not at all (BFF)? What attack does each choice make easier or
+harder?</li>
+<li>You host user-uploaded files at <code>files.example.com</code>. What
+risks does that create for <code>app.example.com</code>, and what would
+you change?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>OWASP Top 10 2025, <a
+href="https://top10.owasp.org/2025/A05_2025-Injection/">A05:2025
+Injection</a> (rank, CWE-79, XSS and SQL injection CVE counts)</li>
+<li>Chromium Blog, <a
+href="https://blog.chromium.org/2020/02/samesite-cookie-changes-in-february.html">“SameSite
+Cookie Changes in February 2020”</a>, and <a
+href="https://www.chromium.org/updates/same-site/faq">SameSite FAQ</a>
+(Lax+POST two-minute mitigation)</li>
+<li>web.dev, <a href="https://web.dev/articles/strict-csp">“Mitigate
+cross-site scripting (XSS) with a strict Content Security
+Policy”</a></li>
+<li>Google Online Security Blog, <a
+href="https://security.googleblog.com/2016/09/reshaping-web-defenses-with-strict.html">“Reshaping
+web defenses with strict Content Security Policy”</a>, September 2016,
+and Weichselbaum, Spagnuolo, Lekies, Janc, “CSP Is Dead, Long Live CSP!
+On the Insecurity of Whitelists and the Future of Content Security
+Policy” (ACM CCS 2016)</li>
+<li>MDN Web Docs: Same-origin policy, CORS, Set-Cookie (SameSite, cookie
+prefixes), Content-Security-Policy, Trusted Types API, Fetch Metadata
+request headers, COOP/COEP/CORP</li>
+<li>Fetch Standard (WHATWG) and RFC 6454, “The Web Origin Concept”; RFC
+6265bis draft (cookies, SameSite)</li>
+<li>OWASP Cheat Sheets: Cross-Site Request Forgery Prevention, Cross
+Site Scripting Prevention, DOM-based XSS Prevention, HTTP Security
+Response Headers</li>
+<li>web.dev, “Protect your resources from web attacks with Fetch
+Metadata” and “Making your website cross-origin isolated using COOP and
+COEP”</li>
+<li>IETF OAuth Working Group, “OAuth 2.0 for Browser-Based Applications”
+(draft), on the backend-for-frontend pattern</li>
+<li>PortSwigger Web Security Academy: CORS, CSRF and XSS topics</li>
+</ul>
+<p><em>Note on verification: the OWASP 2025 Injection rank and CVE
+counts, the Chrome 80 SameSite changes and Lax+POST window, the web.dev
+strict CSP policies and guidance, and the 2016 Google figures (over a
+billion domains crawled, 95% ineffective, 14 of 15 allowlisted domains
+bypassable) were read from the linked pages today. The definitions of
+origin and site, CORS simple and preflight rules, cookie prefixes, Fetch
+Metadata, COOP/COEP/CORP, Trusted Types adoption, HSTS and the BFF
+guidance come from standards and documentation as I know them and
+weren’t re-fetched.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/security.html">Security</a><a class="chip" href="/topics/apis.html">APIs</a></div>
+          <div class="daynav"><a href="/reading/event-sourcing-cqrs.html"><div class="kicker">← Older · Nov 29</div><div class="t">Event sourcing and CQRS: storing what happened instead of what is</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
