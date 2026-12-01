@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cache eviction algorithms: from LRU to TinyLFU, S3-FIFO and SIEVE · The Daily Commit</title>
+  <meta name="description" content="How caches decide what to throw away, and why the answer changed in the last decade. Covers hit ratio and why small improvements matter, Bélády&#x27;s optimal algorithm, recency vs frequency, FIFO, LRU and its costs, CLOCK and its use in Postgres and operating systems, LFU, 2Q, ARC and LIRS, scan resistance, Redis&#x27;s sampled LRU and LFU, TinyLFU and Caffeine&#x27;s W-TinyLFU with hill climbing, one-hit wonders and the S3-FIFO and SIEVE results from 2023-24, concurrency and lock-free hits, and how to evaluate a policy on your own traces.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Cache eviction algorithms: from LRU to TinyLFU, S3-FIFO and SIEVE</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>18 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#what-a-policy-is-optimizing">What a policy is optimizing</a><a href="#the-optimal-policy-and-why-we-cant-use-it">The optimal
+policy, and why we can’t use it</a><a href="#fifo-and-lru">FIFO and LRU</a><a href="#lfu-and-the-problem-of-history">LFU and the problem of
+history</a><a href="#adaptive-and-scan-resistant-policies-2q-arc-lirs">Adaptive
+and scan-resistant policies: 2Q, ARC, LIRS</a><a href="#tinylfu-and-caffeines-w-tinylfu">TinyLFU and Caffeine’s
+W-TinyLFU</a><a href="#one-hit-wonders-and-the-return-of-fifo">One-hit wonders and
+the return of FIFO</a><a href="#concurrency-making-hits-cheap">Concurrency: making hits
+cheap</a><a href="#choosing-and-evaluating-a-policy">Choosing and evaluating a
+policy</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 18 min left</div>
+      </nav>
+      <article class="article" data-slug="cache-eviction" data-minutes="18">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/caching.html">Caching</a> · December 1, 2026 · 18 min</div>
+        <h1>Cache eviction algorithms: from LRU to TinyLFU, S3-FIFO and SIEVE</h1>
+        <p class="dek">How caches decide what to throw away, and why the answer changed in the last decade. Covers hit ratio and why small improvements matter, Bélády&#x27;s optimal algorithm, recency vs frequency, FIFO, LRU and its costs, CLOCK and its use in Postgres and operating systems, LFU, 2Q, ARC and LIRS, scan resistance, Redis&#x27;s sampled LRU and LFU, TinyLFU and Caffeine&#x27;s W-TinyLFU with hill climbing, one-hit wonders and the S3-FIFO and SIEVE results from 2023-24, concurrency and lock-free hits, and how to evaluate a policy on your own traces.</p>
+<p>A cache is only as good as its decisions about what to keep. When
+it’s full and a new object arrives, something has to go, and the rule
+for choosing it is the <strong>eviction policy</strong>. For decades the
+default answer was LRU (evict the least recently used item): it’s
+simple, intuitive and good enough often enough that most libraries,
+operating systems and databases use it or something close to it. But LRU
+has well-known weaknesses. A single large scan can flush everything
+useful, and maintaining exact recency order means updating a shared data
+structure on every hit, which limits throughput on many cores.
+Researchers and practitioners have spent 30 years on better policies:
+CLOCK, 2Q, ARC, LIRS, TinyLFU. More recently, studies of thousands of
+production traces found something surprising: simple FIFO-based
+policies, with a small tweak to filter out objects that are requested
+only once, match or beat the sophisticated ones and are much faster.
+This piece walks through the main algorithms, what problem each solves,
+where they’re used, and how to choose and evaluate one for your own
+cache.</p>
+<h2 id="what-a-policy-is-optimizing">1. What a policy is optimizing</h2>
+<p>The usual measure is the <strong>hit ratio</strong>: the fraction of
+requests served from the cache (or its complement, the <strong>miss
+ratio</strong>). Small differences matter more than they look. If a
+cache in front of a database has a 95% hit ratio, 5% of requests reach
+the database. Improving the hit ratio to 96% cuts the database load by
+20%, from 5% to 4% of requests. For a CDN, a few points of hit ratio can
+mean a large difference in origin bandwidth and cost. This is why papers
+on eviction usually report the <em>reduction in miss ratio</em>, not the
+increase in hit ratio.</p>
+<p>Other things matter too:</p>
+<ul>
+<li><strong>Throughput and latency of cache operations.</strong> An
+algorithm that needs a global lock on every hit can’t scale to dozens of
+cores.</li>
+<li><strong>Memory overhead per object.</strong> Pointers, counters and
+metadata add up when you cache billions of small objects.</li>
+<li><strong>Robustness.</strong> A policy that is excellent on one
+workload and terrible on another (a nightly batch scan, say) is risky in
+production.</li>
+<li><strong>Object sizes and costs.</strong> In many caches objects
+differ in size, and misses differ in cost. Most classic algorithms
+ignore this; some caches (CDNs in particular) take size into
+account.</li>
+</ul>
+<h2 id="the-optimal-policy-and-why-we-cant-use-it">2. The optimal
+policy, and why we can’t use it</h2>
+<p>In 1966, László Bélády described the optimal offline policy, often
+called <strong>Bélády’s MIN</strong> or <strong>OPT</strong>: when you
+must evict, evict the object whose <strong>next use is furthest in the
+future</strong>. It’s provably optimal for objects of equal size, but it
+requires knowing the future, so no real cache can implement it. It’s
+still useful: running it over a recorded trace tells you the best
+possible hit ratio for a given cache size, so you know how much room for
+improvement is left.</p>
+<p>Every practical policy is an attempt to <em>predict</em> the future
+from the past. The two main signals are:</p>
+<ul>
+<li><strong>Recency:</strong> objects used recently are likely to be
+used again soon. This is the bet LRU makes.</li>
+<li><strong>Frequency:</strong> objects used often are likely to be used
+again. This is the bet LFU makes.</li>
+</ul>
+<p>Real workloads mix both, and they shift over time. Much of the
+history of eviction algorithms is about balancing these two signals
+cheaply.</p>
+<h2 id="fifo-and-lru">3. FIFO and LRU</h2>
+<p><strong>FIFO</strong> evicts the object that was inserted earliest,
+regardless of whether it’s been used since. It’s a simple queue: insert
+at the head, evict from the tail. Hits don’t change anything, so a hit
+needs no writes to shared state. Its weakness is obvious: a hugely
+popular object gets evicted just because it’s old.</p>
+<p><strong>LRU</strong> evicts the object that was <em>used</em> least
+recently. The textbook implementation is a hash map plus a doubly linked
+list: on a hit, move the object to the head of the list; on eviction,
+take the tail. Every operation is O(1).</p>
+<p>LRU works well when recent access predicts future access, which is
+common. Its problems are:</p>
+<ul>
+<li><strong>Scans flush the cache.</strong> A one-off pass over a large
+data set (a backup job, an analytics query, a crawler) touches many
+objects once. Each becomes “most recently used” and pushes out objects
+that are genuinely popular. After the scan, the cache is full of objects
+that will never be used again.</li>
+<li><strong>It ignores frequency.</strong> An object used 1,000 times an
+hour ago ranks below one used once a second ago.</li>
+<li><strong>Every hit is a write.</strong> Moving a node to the head of
+a shared list needs a lock or careful lock-free code. On a busy
+multi-core server, this lock becomes a bottleneck, even for a workload
+that’s 99% reads.</li>
+<li><strong>Memory overhead.</strong> Two pointers per object for the
+list, on top of the hash table.</li>
+</ul>
+<h3 id="clock-lru-without-moving-things">CLOCK: LRU without moving
+things</h3>
+<p><strong>CLOCK</strong>, from the operating-systems literature of the
+late 1960s and 1970s, approximates LRU at much lower cost. Objects sit
+in a circular buffer, each with a <strong>reference bit</strong>. A hit
+just sets the bit; nothing moves. To evict, a “hand” sweeps around the
+circle: if the object’s bit is set, clear it and move on (a “second
+chance”); if it’s clear, evict that object.</p>
+<p>CLOCK is used widely because hits are so cheap. <strong>PostgreSQL’s
+shared buffer cache uses a clock-sweep variant</strong> in which each
+buffer has a small usage count (capped at 5) rather than a single bit;
+the sweep decrements counts until it finds a buffer at zero. Operating
+systems use CLOCK-like schemes for the page cache. Postgres also avoids
+the scan problem in a different way: large sequential scans,
+<code>VACUUM</code> and bulk writes use a small <strong>ring
+buffer</strong> of their own instead of churning the main shared buffer
+pool.</p>
+<h3 id="redis-approximate-lru-by-sampling">Redis: approximate LRU by
+sampling</h3>
+<p>Redis takes a third approach. It doesn’t keep a global LRU list at
+all. Each key stores a small timestamp of last access, and when Redis
+needs to evict under <code>maxmemory</code>, it <strong>samples</strong>
+a handful of keys (<code>maxmemory-samples</code>, default 5) and evicts
+the best candidate among them, keeping a small pool of good candidates
+between evictions. More samples get closer to true LRU at more CPU cost.
+Redis 4.0 added <strong>LFU</strong> policies (<code>allkeys-lfu</code>,
+<code>volatile-lfu</code>) that store a logarithmic access counter in
+the same field, with a decay so that old popularity fades. The Redis
+internals reading covers this in more detail.</p>
+<h2 id="lfu-and-the-problem-of-history">4. LFU and the problem of
+history</h2>
+<p><strong>LFU</strong> evicts the object with the fewest accesses. It
+captures popularity well for stable workloads and resists scans, because
+scanned objects only have one access. But plain LFU has two serious
+problems:</p>
+<ul>
+<li><strong>Stale popularity.</strong> An object that was very popular
+yesterday keeps its high count and stays in the cache long after nobody
+wants it. Practical LFU needs <strong>aging</strong>: periodically
+halving counts, or decaying them over time.</li>
+<li><strong>New objects struggle.</strong> A newly inserted object has a
+count of 1 and is the first candidate for eviction, even if it’s about
+to become very popular.</li>
+<li><strong>Cost.</strong> Exact LFU needs a priority structure ordered
+by count, which is more expensive than a list, and counters for every
+object.</li>
+</ul>
+<p>The algorithms in the next section, and TinyLFU after them, are ways
+to get the benefits of frequency without these drawbacks.</p>
+<h2 id="adaptive-and-scan-resistant-policies-2q-arc-lirs">5. Adaptive
+and scan-resistant policies: 2Q, ARC, LIRS</h2>
+<p><strong>2Q</strong> (Johnson and Shasha, VLDB 1994) splits the cache
+into two parts. New objects go into a small FIFO queue
+(<strong>A1in</strong>). If an object is accessed again after it’s
+evicted from that queue, which the algorithm detects using a
+<strong>ghost</strong> list of recently evicted keys
+(<strong>A1out</strong>, keys only, no data), it’s promoted into the
+main LRU queue (<strong>Am</strong>). Objects touched only once never
+reach the main queue, so a scan can only pollute the small probationary
+area. The idea of a small probationary queue plus a ghost list of keys
+recurs in almost every modern design.</p>
+<p><strong>ARC</strong>, the Adaptive Replacement Cache (Megiddo and
+Modha, IBM, FAST 2003), keeps two LRU lists: <strong>T1</strong> for
+objects seen once recently and <strong>T2</strong> for objects seen at
+least twice. It also keeps ghost lists <strong>B1</strong> and
+<strong>B2</strong> of keys recently evicted from each. The key idea is
+self-tuning: a hit in B1 means “we evicted a recency object too early”,
+so ARC grows T1’s share; a hit in B2 means frequency objects deserve
+more room, so it grows T2. This lets ARC adapt between recency-heavy and
+frequency-heavy workloads without manual tuning. ARC was patented by
+IBM, which limited its adoption in some open-source projects (PostgreSQL
+briefly used it in 2004-2005 and replaced it with clock-sweep partly for
+that reason). ZFS uses a variant of ARC for its cache, which is where
+many engineers first meet it.</p>
+<p><strong>LIRS</strong> (Jiang and Zhang, SIGMETRICS 2002) uses
+<strong>reuse distance</strong>, the number of other distinct objects
+accessed between two accesses to the same object, rather than plain
+recency. Objects with short reuse distance are “LIR” (hot) and stay;
+objects with long reuse distance are “HIR” and are evicted first. LIRS
+is very scan-resistant and performs well on many traces, but it’s
+complex to implement correctly. Variants are used in some databases and
+in the MySQL/MariaDB and Infinispan ecosystems.</p>
+<p>The cost of these policies is complexity and, in ARC’s and LIRS’s
+case, extra metadata for ghost entries. The Caffeine project notes that
+ARC needs space to track as many evicted keys as it caches, and LIRS can
+need up to three times as much.</p>
+<h2 id="tinylfu-and-caffeines-w-tinylfu">6. TinyLFU and Caffeine’s
+W-TinyLFU</h2>
+<p><strong>TinyLFU</strong> (Einziger, Friedman and Manes, published in
+ACM Transactions on Storage in 2017) reframes the problem. Instead of an
+eviction policy, it’s an <strong>admission policy</strong>: when the
+cache is full and a new object arrives, should it be admitted at all, at
+the cost of evicting the current victim? TinyLFU answers by comparing
+their <strong>estimated frequencies</strong>. If the newcomer is less
+popular than the victim, it isn’t admitted, and the cache stays as it
+is.</p>
+<p>Estimating the frequency of every key ever seen would be expensive,
+so TinyLFU uses a <strong>Count-Min Sketch</strong> (covered in the
+probabilistic data structures reading): a small array of counters
+indexed by several hash functions. Caffeine’s implementation uses
+<strong>4-bit counters</strong>, costing about <strong>8 bytes per cache
+entry</strong>, and periodically <strong>halves all counters</strong> so
+that popularity decays over time. That gives frequency information for
+many more keys than the cache holds (including recently evicted ones),
+at a tiny fraction of the memory a ghost list would need.</p>
+<p>Pure TinyLFU has a weakness: a brand-new object with a burst of
+accesses has a low historical count and may never get admitted.
+<strong>W-TinyLFU</strong> (“windowed” TinyLFU), the policy in the Java
+library <strong>Caffeine</strong> by Ben Manes, adds a small
+<strong>admission window</strong>: a little LRU area where every new
+object goes first. Objects evicted from the window compete with the main
+area’s victim through the TinyLFU filter, and the main area is a
+<strong>segmented LRU</strong> with a probationary and a protected
+segment.</p>
+<p>The right window size depends on the workload: recency-heavy
+workloads want a bigger window, frequency-heavy ones a smaller one.
+Caffeine <strong>adapts it with hill climbing</strong>: it samples the
+hit rate, changes the window size a step, keeps going if the hit rate
+improves, reverses if it gets worse, and shrinks the step size over
+time, restarting when the hit rate changes sharply. In a test that
+alternated a recency-skewed and a frequency-skewed trace, Ben Manes
+reported that adaptive W-TinyLFU achieved a 39.6% hit rate, against
+40.3% for the optimal policy, while ARC, LIRS and a fixed-window
+W-TinyLFU were all at 20% or below.</p>
+<p>Caffeine is the default local cache in much of the Java ecosystem
+(Spring, for example, supports it directly), and the design has been
+ported to Go (Ristretto, Otter), Rust (Moka) and other languages.</p>
+<h2 id="one-hit-wonders-and-the-return-of-fifo">7. One-hit wonders and
+the return of FIFO</h2>
+<p>Recent work by Juncheng Yang, Rashmi Vinayak and colleagues at
+Carnegie Mellon (with collaborators including Yazhuo Zhang and Ymir
+Vigfusson at Emory) studied a very large collection of production
+traces: for the S3-FIFO paper, <strong>6,594 traces from 14
+datasets</strong>, covering 856 billion requests collected between 2007
+and 2023, including traces from Twitter, Meta, Wikimedia, Tencent,
+Alibaba, CDNs and block storage.</p>
+<p>Their key observation is about <strong>one-hit wonders</strong>:
+objects requested only once. Across whole traces, the median fraction of
+objects requested only once was 26%. But a cache never sees a whole
+trace at once; it sees a window. In shorter sequences of the traces,
+containing 10% of the objects, the median one-hit-wonder ratio rose to
+<strong>72%</strong>. In other words, most objects that enter a cache
+will not be requested again before they would be evicted anyway. LRU and
+FIFO admit them all into the main cache, where they push out useful
+data.</p>
+<h3 id="s3-fifo">S3-FIFO</h3>
+<p><strong>S3-FIFO</strong> (“Simple, Scalable, Static FIFO”, SOSP 2023)
+is built around filtering them out quickly:</p>
+<ul>
+<li>A <strong>small FIFO queue S</strong> holds <strong>10%</strong> of
+the cache space. All new objects go here.</li>
+<li>A <strong>main FIFO queue M</strong> holds the other
+<strong>90%</strong>.</li>
+<li>A <strong>ghost FIFO queue G</strong> stores only keys (no data) for
+objects recently evicted from S. It tracks as many keys as M holds
+objects.</li>
+<li>Each object has a small <strong>frequency counter</strong> (2 bits,
+capped at 3). A hit just increments it. <strong>Nothing moves on a
+hit.</strong></li>
+</ul>
+<p>When an object reaches the tail of S, if it was accessed while in S
+it moves into M; otherwise it’s evicted and its key goes to G. On a miss
+for a key that’s in G, the object is inserted directly into M, since it
+has proven it gets reused. M uses <strong>FIFO with
+reinsertion</strong>: when the tail object has a nonzero counter, it’s
+moved back to the head and its counter decremented; otherwise it’s
+evicted.</p>
+<figure class="diagram"><svg viewBox="0 0 760 330" role="img" aria-label="S3-FIFO uses a small FIFO queue for new objects, a main FIFO queue for objects that proved popular, and a ghost queue that remembers recently evicted keys" font-size="13"><defs><marker id="sf1201" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs><text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">S3-FIFO: filter one-hit wonders before they reach the main cache</text><text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Three FIFO queues. A hit only sets a small counter on the object; nothing moves, so hits need no lock.</text><rect x="24" y="96" width="120" height="50" rx="8" fill="var(--cds-chart-categorical-4)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-4)" stroke-width="1.25"></rect><text x="84" y="117" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Miss</text><text x="84" y="134" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">key not cached</text><line x1="146" y1="112" x2="202" y2="112" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sf1201)"></line><text x="174" y="104" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">new</text><rect x="204" y="80" width="190" height="66" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect><text x="299" y="102" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Small queue S</text><text x="299" y="120" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">10% of space, FIFO</text><text x="299" y="136" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">probation for new objects</text><rect x="520" y="80" width="216" height="66" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect><text x="628" y="102" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Main queue M</text><text x="628" y="120" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">90% of space, FIFO</text><text x="628" y="136" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">reinsert at head if freq &gt; 0</text><line x1="396" y1="104" x2="518" y2="104" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sf1201)"></line><text x="457" y="96" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">at tail, if reused</text><line x1="299" y1="148" x2="299" y2="208" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sf1201)"></line><text x="308" y="182" font-size="11" fill="var(--cds-text-secondary)">evicted, never reused: key only</text><rect x="204" y="210" width="190" height="58" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25" stroke-dasharray="5 3"></rect><text x="299" y="232" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Ghost queue G</text><text x="299" y="250" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">keys only, no data</text><path d="M 396 240 C 470 240, 520 200, 560 150" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sf1201)"></path><text x="500" y="250" font-size="11" fill="var(--cds-text-secondary)">missed again while in G:</text><text x="500" y="265" font-size="11" fill="var(--cds-text-secondary)">insert straight into M</text><line x1="628" y1="148" x2="628" y2="196" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sf1201)"></line><text x="637" y="182" font-size="11" fill="var(--cds-text-secondary)">evict tail</text><text x="637" y="196" font-size="11" fill="var(--cds-text-secondary)">if freq = 0</text><text x="24" y="300" font-size="11.5" fill="var(--cds-text-secondary)">Most objects in many production traces are requested once before they would be evicted, so most never reach M.</text><text x="24" y="318" font-size="11.5" fill="var(--cds-text-secondary)">Sizes from Yang et al., SOSP 2023: S = 10% of space, M = 90%, G tracks as many keys as M holds.</text></svg></figure>
+<p>The results reported in the paper and the authors’ summary:</p>
+<ul>
+<li>Compared with plain FIFO, S3-FIFO reduced the miss ratio by more
+than <strong>32% at the 90th percentile</strong> of traces, with a
+<strong>mean reduction of 14%</strong>. It had the lowest miss ratio of
+the 13 algorithms compared on <strong>10 of the 14 datasets</strong>,
+with TinyLFU the closest competitor.</li>
+<li>Because hits only update a counter and all queues are FIFO, it
+scales much better on many cores. The authors report <strong>6x the
+throughput of an optimized LRU</strong> implementation in Meta’s
+CacheLib at <strong>16 threads</strong>.</li>
+</ul>
+<h3 id="sieve">SIEVE</h3>
+<p><strong>SIEVE</strong> (Zhang, Yang, Yue, Vigfusson and Rashmi, NSDI
+2024) is even simpler. It uses a single FIFO queue with one “visited”
+bit per object, plus a <strong>hand</strong> pointer that moves from the
+tail towards the head. A hit sets the visited bit. To evict, the hand
+checks the object it points at: if visited, clear the bit and move on;
+if not, evict it. Unlike CLOCK, objects that survive <em>stay where they
+are</em> rather than being moved to the head, and new objects are always
+inserted at the head. The effect is that new objects that aren’t reused
+are evicted quickly, while popular old objects stay near the tail,
+protected by their bits. This “quick demotion” of new objects and “lazy
+promotion” of old ones is the same principle as S3-FIFO, in a single
+queue.</p>
+<p>On <strong>1,559 traces from 7 sources</strong>, the paper reports
+that SIEVE had a lower miss ratio than nine state-of-the-art algorithms
+on <strong>more than 45%</strong> of traces (the next best algorithm was
+best on 15%), and a miss ratio <strong>up to 63.2% lower than
+ARC</strong>. It was added to five production cache libraries with, on
+average, fewer than 20 lines of code changed, and achieved <strong>twice
+the throughput of an optimized 16-thread LRU</strong>, because hits need
+no locking. The authors note that SIEVE is aimed at web cache workloads;
+it’s not scan-resistant in the way that block and page caches need,
+where policies like S3-FIFO or ARC fit better.</p>
+<h3 id="what-this-means">What this means</h3>
+<p>These results have prompted a lot of discussion, and some caution is
+warranted. The comparisons depend on implementation details, cache sizes
+and workloads, and other researchers and library authors (including
+Caffeine’s) have pointed out cases where W-TinyLFU or other policies do
+better, especially on workloads with strong frequency patterns or
+adversarial scans. But the core lessons are well supported:</p>
+<ol type="1">
+<li><strong>Filtering out one-hit wonders early</strong> is one of the
+most important things a policy can do.</li>
+<li><strong>Hits should be cheap.</strong> Moving objects on every hit
+costs throughput and gains less hit ratio than you’d expect.</li>
+<li><strong>Simple can be competitive.</strong> A FIFO-based design with
+a probation queue is easier to implement correctly and to make
+concurrent than ARC or LIRS.</li>
+</ol>
+<h2 id="concurrency-making-hits-cheap">8. Concurrency: making hits
+cheap</h2>
+<p>On modern servers, cache <em>throughput</em> is often as important as
+hit ratio. A local in-process cache might serve millions of lookups per
+second across dozens of threads. Approaches:</p>
+<ul>
+<li><strong>Avoid writes on hits.</strong> CLOCK, SIEVE and S3-FIFO only
+set a bit or increment a counter, which can be done with a relaxed
+atomic operation or even racily.</li>
+<li><strong>Buffer policy updates.</strong> Caffeine records reads into
+striped, lossy ring buffers and applies them to the policy in batches
+under a lock that’s only tried, never waited on. If a buffer is full,
+some recency updates are simply dropped, which barely affects the hit
+ratio but keeps lookups fast.</li>
+<li><strong>Shard the cache.</strong> Many caches split keys into
+independent segments, each with its own lock and policy. This scales
+well but makes the policy less accurate globally, since each shard
+evicts locally.</li>
+<li><strong>Sample instead of maintaining order</strong>, as Redis
+does.</li>
+</ul>
+<p>The general lesson is to separate the <em>data path</em> (lookups)
+from the <em>policy path</em> (bookkeeping) and let the policy be
+slightly approximate.</p>
+<h2 id="choosing-and-evaluating-a-policy">9. Choosing and evaluating a
+policy</h2>
+<p>For most engineers, the practical question is which library or
+setting to use, and whether it matters.</p>
+<ul>
+<li><strong>In-process caches:</strong> use a mature library with a
+modern policy (Caffeine on the JVM; Ristretto, Otter or a SIEVE/S3-FIFO
+implementation in Go; Moka in Rust). They give near-best hit ratios and
+good concurrency without tuning.</li>
+<li><strong>Redis/Valkey and Memcached:</strong> choose the policy that
+fits. For a pure cache, <code>allkeys-lru</code> or
+<code>allkeys-lfu</code> in Redis; <code>volatile-*</code> policies only
+evict keys with a TTL, which can surprise you if most keys have none.
+Memcached uses a segmented LRU per slab class with a background
+crawler.</li>
+<li><strong>Databases and OS page caches:</strong> you rarely choose the
+policy, but you can protect it. Avoid big scans on the primary during
+peak hours, and know whether your database uses ring buffers or similar
+for scans.</li>
+</ul>
+<p>To evaluate a policy properly:</p>
+<ol type="1">
+<li><strong>Collect a trace.</strong> Log the sequence of keys (and
+sizes) requested, even a sample over an hour or a day. Sample by key
+(for example, hash the key and keep 1 in 100 keys), not by request, so
+that each kept key’s full access pattern is preserved.</li>
+<li><strong>Simulate.</strong> Tools like <strong>libCacheSim</strong>
+(from the S3-FIFO and SIEVE authors) and Caffeine’s simulator can replay
+a trace against many policies and cache sizes.</li>
+<li><strong>Plot miss ratio against cache size.</strong> The <em>miss
+ratio curve</em> shows how much a larger cache would help, which is
+often a bigger lever than the policy. Compare against Bélády’s optimum
+to see what’s achievable.</li>
+<li><strong>Check robustness.</strong> Replay traces that include your
+worst cases: nightly jobs, deploys that cold-start caches, traffic
+spikes from a single tenant.</li>
+<li><strong>Measure in production</strong> with an A/B split if the
+change matters, watching both hit ratio and backend load.</li>
+</ol>
+<p>And don’t forget the alternatives to a smarter policy: a bigger
+cache, a better key design (caching whole responses vs fragments), TTLs
+that match data freshness needs, and request coalescing to stop
+thundering herds. The caching-at-scale reading covers those.</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>The goal is usually <strong>miss ratio</strong>; going from 95% to
+96% hits cuts backend load by <strong>20%</strong>. Throughput, memory
+and robustness matter too.</li>
+<li><strong>Bélády’s MIN</strong> (evict the object used furthest in the
+future) is the offline optimum and a benchmark for simulations.</li>
+<li><strong>LRU</strong> is simple but <strong>scan-sensitive</strong>,
+ignores frequency and <strong>writes on every hit</strong>.
+<strong>CLOCK</strong> approximates it cheaply;
+<strong>Postgres</strong> uses clock-sweep with usage counts capped at 5
+and ring buffers for scans. <strong>Redis</strong> samples keys (default
+5) and offers LFU with decay since 4.0.</li>
+<li><strong>2Q</strong> introduced the small probation queue plus a
+<strong>ghost list</strong>; <strong>ARC</strong> adapts between recency
+and frequency using ghost hits; <strong>LIRS</strong> uses reuse
+distance. All resist scans but add complexity and metadata.</li>
+<li><strong>TinyLFU</strong> is an <strong>admission</strong> policy
+using a Count-Min Sketch (4-bit counters, ~8 bytes per entry in
+Caffeine, periodic halving). <strong>W-TinyLFU</strong> adds a small
+window and <strong>hill-climbs</strong> its size; it’s the policy in
+<strong>Caffeine</strong> and its ports.</li>
+<li>Across thousands of production traces, most objects entering a cache
+are <strong>one-hit wonders</strong> (median <strong>72%</strong> in
+shorter sequences).</li>
+<li><strong>S3-FIFO</strong> (SOSP 2023): S = 10%, M = 90%, ghost G;
+mean <strong>14%</strong> lower miss ratio than FIFO, best on <strong>10
+of 14</strong> datasets, <strong>6x</strong> LRU throughput at 16
+threads.</li>
+<li><strong>SIEVE</strong> (NSDI 2024): one FIFO queue, a visited bit
+and a moving hand; best on <strong>45%+</strong> of
+<strong>1,559</strong> traces, up to <strong>63.2%</strong> lower miss
+ratio than ARC, <strong>2x</strong> LRU throughput.</li>
+<li>Make <strong>hits cheap</strong>, filter newcomers early, and
+<strong>evaluate on your own traces</strong> with a simulator and a
+miss-ratio curve before changing anything.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Which caches in your system would suffer most from a large scan, and
+what protects them today?</li>
+<li>Your Redis cache uses <code>volatile-lru</code>, but most keys are
+set without a TTL. What happens when memory fills up, and how would you
+fix it?</li>
+<li>Why does S3-FIFO send a key that misses while in the ghost queue
+straight to the main queue? What would happen if it went to the small
+queue instead?</li>
+<li>When is an admission policy (deciding not to cache something) better
+than a better eviction policy?</li>
+<li>How would you collect a representative trace from a production cache
+serving 500,000 requests per second without hurting it?</li>
+<li>For a CDN where objects range from 1 KB to 1 GB, what would you
+change about these algorithms?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Juncheng Yang et al., <a
+href="https://www.pdl.cmu.edu/PDL-FTP/Storage/FIFOqueues-SOSP23.pdf">“FIFO
+queues are all you need for cache eviction”</a>, SOSP 2023, and the <a
+href="https://blog.junchengyang.com/system/cache/2023/08/01/s3fifo">author’s
+blog post</a></li>
+<li>Yazhuo Zhang, Juncheng Yang, Yao Yue, Ymir Vigfusson, K. V. Rashmi,
+<a
+href="https://www.usenix.org/conference/nsdi24/presentation/zhang-yazhuo">“SIEVE
+is Simpler than LRU: an Efficient Turn-Key Eviction Algorithm for Web
+Caches”</a>, NSDI 2024</li>
+<li>Gil Einziger, Roy Friedman, Ben Manes, <a
+href="https://www.arxiv.org/pdf/1512.00727">“TinyLFU: A Highly Efficient
+Cache Admission Policy”</a>, ACM Transactions on Storage, 2017</li>
+<li>Ben Manes, <a
+href="https://github.com/ben-manes/caffeine/wiki/Efficiency">Caffeine
+wiki: Efficiency</a>, and <a
+href="https://highscalability.com/design-of-a-modern-cachepart-deux/">“Design
+of a Modern Cache, Part Deux”</a>, High Scalability, 2019</li>
+<li>N. Megiddo, D. S. Modha, “ARC: A Self-Tuning, Low Overhead
+Replacement Cache”, USENIX FAST 2003</li>
+<li>T. Johnson, D. Shasha, “2Q: A Low Overhead High Performance Buffer
+Management Replacement Algorithm”, VLDB 1994</li>
+<li>S. Jiang, X. Zhang, “LIRS: An Efficient Low Inter-reference Recency
+Set Replacement Policy”, SIGMETRICS 2002</li>
+<li>L. A. Bélády, “A study of replacement algorithms for a
+virtual-storage computer”, IBM Systems Journal, 1966</li>
+<li>PostgreSQL source and documentation on the buffer manager
+(clock-sweep, buffer ring strategies); Redis documentation, “Key
+eviction”</li>
+<li>libCacheSim (cacheMon project) for trace-driven cache
+simulation</li>
+</ul>
+<p><em>Note on verification: the S3-FIFO design, trace counts,
+one-hit-wonder ratios and results; the SIEVE trace count and headline
+results; Caffeine’s W-TinyLFU design, sketch size and the hill-climbing
+experiment figures were read from the linked pages today. Bélády, 2Q,
+ARC, LIRS, CLOCK, the PostgreSQL clock-sweep details (usage count cap of
+5, ring buffers, the 2005 move away from ARC), Redis sampling and LFU
+details, Caffeine’s read buffers and the library ports come from papers
+and documentation as I know them and weren’t re-fetched.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/caching.html">Caching</a></div>
+          <div class="daynav"><a href="/reading/browser-security-model.html"><div class="kicker">← Older · Nov 30</div><div class="t">The browser security model: same-origin policy, CORS, CSRF, XSS and CSP</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
