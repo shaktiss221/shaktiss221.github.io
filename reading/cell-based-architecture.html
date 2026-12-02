@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cell-based architecture: limiting the blast radius · The Daily Commit</title>
+  <meta name="description" content="How large services keep a single failure from taking down everyone. Covers blast radius and why redundancy alone doesn&#x27;t contain it, bulkheads, cells (independent copies of the whole stack), the thin cell router and partition keys, cell sizing and placement, control planes vs data planes and static stability, shuffle sharding with AWS&#x27;s Route 53 numbers, availability zones as cells and Slack&#x27;s 2023 migration after a gray failure, cell-by-cell deployments, cross-cell problems, migrating tenants, costs, and when cells are worth it.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Cell-based architecture: limiting the blast radius</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>15 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#blast-radius-and-why-redundancy-doesnt-contain-it">Blast
+radius, and why redundancy doesn’t contain it</a><a href="#what-a-cell-is">What a cell is</a><a href="#the-cell-router-and-the-partition-key">The cell router and
+the partition key</a><a href="#sizing-and-placing-cells">Sizing and placing cells</a><a href="#control-planes-data-planes-and-static-stability">Control
+planes, data planes and static stability</a><a href="#shuffle-sharding">Shuffle sharding</a><a href="#availability-zones-as-cells-slacks-migration">Availability
+zones as cells: Slack’s migration</a><a href="#operating-cells">Operating cells</a><a href="#costs-and-when-cells-are-worth-it">Costs and when cells are
+worth it</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 15 min left</div>
+      </nav>
+      <article class="article" data-slug="cell-based-architecture" data-minutes="15">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/infrastructure.html">Infrastructure</a> · December 2, 2026 · 15 min</div>
+        <h1>Cell-based architecture: limiting the blast radius</h1>
+        <p class="dek">How large services keep a single failure from taking down everyone. Covers blast radius and why redundancy alone doesn&#x27;t contain it, bulkheads, cells (independent copies of the whole stack), the thin cell router and partition keys, cell sizing and placement, control planes vs data planes and static stability, shuffle sharding with AWS&#x27;s Route 53 numbers, availability zones as cells and Slack&#x27;s 2023 migration after a gray failure, cell-by-cell deployments, cross-cell problems, migrating tenants, costs, and when cells are worth it.</p>
+<p>Most reliability engineering is about making failures less likely:
+redundancy, retries, health checks, careful deploys. Cell-based
+architecture is about something else: making sure that when a failure
+does happen, <strong>it only affects some of your users.</strong> The
+idea is simple. Instead of running one large copy of your service that
+serves everyone, run many smaller, fully independent copies (“cells”),
+each serving a fixed subset of customers, with a very thin routing layer
+in front. A bad deploy, a corrupted cache, a runaway tenant or a
+database that falls over then hurts one cell’s customers, not all of
+them. AWS has built many of its services this way for years, and has
+written about it in the Builders’ Library and a Well-Architected
+whitepaper. Slack moved its most critical services to a cellular design
+based on availability zones after a 2021 incident. Others, including
+DoorDash and Roblox, have described their own versions. This piece
+covers what cells are, how to design the router and partition key, how
+shuffle sharding pushes isolation further, how to deploy and operate
+cells, and what they cost.</p>
+<h2 id="blast-radius-and-why-redundancy-doesnt-contain-it">1. Blast
+radius, and why redundancy doesn’t contain it</h2>
+<p>The <strong>blast radius</strong> (AWS also says “scope of impact”)
+of a failure is the share of users, requests or resources it affects.
+Redundancy doesn’t shrink it, because many of the worst failures hit
+every replica at once:</p>
+<ul>
+<li><strong>Bad deploys and config changes</strong> go to every server,
+unless you stage them. (The config changes reading covered several
+global outages caused this way.)</li>
+<li><strong>Poison requests:</strong> an input that crashes the process
+will crash every replica the client retries against, one after
+another.</li>
+<li><strong>Noisy or abusive tenants</strong> can exhaust a shared
+resource (a database, a connection pool, a cache) that everyone depends
+on.</li>
+<li><strong>Shared dependencies</strong>, like a single database cluster
+or a global queue, fail for everyone together.</li>
+<li><strong>Scaling limits:</strong> a system that gets bigger every
+year eventually hits limits nobody has tested, such as metadata that no
+longer fits in memory or a coordination service with too many
+clients.</li>
+</ul>
+<p>A system with 100 identical replicas behind a load balancer is
+resilient to <em>one replica</em> failing, but for these failure modes,
+its blast radius is 100%.</p>
+<p>The idea of compartments comes from ships. A
+<strong>bulkhead</strong> divides a hull into watertight sections, so a
+breach floods one compartment rather than sinking the ship. In software,
+bulkheads usually mean separate thread pools or connection pools per
+dependency (covered in the resilience patterns reading). Cells apply the
+same idea to the whole stack.</p>
+<h2 id="what-a-cell-is">2. What a cell is</h2>
+<p>AWS’s Well-Architected guidance defines a cell as “a complete
+workload, with everything needed to operate independently.” Each
+cell:</p>
+<ul>
+<li>runs <strong>all the components</strong> needed to serve its share
+of requests: load balancers, application servers, caches, queues,
+databases;</li>
+<li><strong>does not share state</strong> with other cells;</li>
+<li>serves a <strong>subset of the traffic</strong>, chosen by a
+<strong>partition key</strong> such as customer ID or resource ID.</li>
+</ul>
+<p>If you have 10 cells and one fails completely, the other 9 keep
+serving 90% of customers. More importantly, you can design operations
+around cells: deploy to one cell first, test new features on one cell,
+move a troublesome customer to its own cell.</p>
+<p>Cells are different from <strong>shards</strong> in a database,
+though related. Sharding splits <em>one component’s data</em>; the
+layers above it are still shared. A cell splits <em>everything</em>. A
+sharded database behind a shared fleet of application servers still has
+a 100% blast radius for a bad application deploy; a cellular design
+doesn’t.</p>
+<p>Cells also differ from <strong>regions</strong>. Regions exist for
+geography, latency and disaster recovery, and each region is usually
+still one big system. A region can contain many cells, and cells can be
+scoped to an availability zone, a region, or be global, depending on the
+service.</p>
+<figure class="diagram"><svg viewBox="0 0 760 390" role="img" aria-label="Cell-based architecture: a thin router maps each request's partition key to one of several independent cells, each a full copy of the stack, managed by a separate control plane" font-size="13"><defs><marker id="cb1202" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs><text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Cell-based architecture: many small copies instead of one big system</text><text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Each cell is a complete, independent copy of the service. A bad deploy or a poison tenant hurts one cell, not everyone.</text><rect x="24" y="68" width="180" height="40" rx="8" fill="var(--cds-chart-categorical-4)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-4)" stroke-width="1.25"></rect><text x="114" y="93" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Clients</text><line x1="206" y1="88" x2="246" y2="88" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#cb1202)"></line><rect x="248" y="68" width="300" height="84" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect><text x="398" y="90" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Cell router (thinnest possible layer)</text><text x="398" y="108" text-anchor="middle" font-size="11" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">tenant_id → cell (cached map)</text><text x="398" y="126" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">no business logic, no shared state</text><text x="398" y="142" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">keeps routing if the control plane is down</text><rect x="570" y="68" width="166" height="84" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect><text x="653" y="90" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Control plane</text><text x="653" y="108" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">create cells, place and</text><text x="653" y="124" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">migrate tenants, publish</text><text x="653" y="140" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">the routing map</text><line x1="568" y1="110" x2="550" y2="110" stroke="var(--cds-chart-axis)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#cb1202)"></line><rect x="24" y="196" width="166" height="128" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect><text x="107" y="216" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Cell 1</text><text x="107" y="232" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">tenants A–F</text><rect x="42" y="242" width="130" height="20" rx="4" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1"></rect><text x="107" y="256" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">app servers</text><rect x="42" y="268" width="130" height="20" rx="4" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1"></rect><text x="107" y="282" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">cache</text><rect x="42" y="294" width="130" height="20" rx="4" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1"></rect><text x="107" y="308" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">database</text><line x1="300" y1="154" x2="107" y2="194" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#cb1202)"></line><rect x="206" y="196" width="166" height="128" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect><text x="289" y="216" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Cell 2</text><text x="289" y="232" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">tenants G–M</text><rect x="224" y="242" width="130" height="20" rx="4" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1"></rect><text x="289" y="256" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">app servers</text><rect x="224" y="268" width="130" height="20" rx="4" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1"></rect><text x="289" y="282" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">cache</text><rect x="224" y="294" width="130" height="20" rx="4" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1"></rect><text x="289" y="308" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">database</text><line x1="300" y1="154" x2="289" y2="194" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#cb1202)"></line><rect x="388" y="196" width="166" height="128" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect><text x="471" y="216" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Cell 3</text><text x="471" y="232" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">tenants N–T</text><rect x="406" y="242" width="130" height="20" rx="4" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1"></rect><text x="471" y="256" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">app servers</text><rect x="406" y="268" width="130" height="20" rx="4" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1"></rect><text x="471" y="282" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">cache</text><rect x="406" y="294" width="130" height="20" rx="4" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1"></rect><text x="471" y="308" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">database</text><line x1="471" y1="154" x2="471" y2="194" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#cb1202)"></line><rect x="570" y="196" width="166" height="128" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25" stroke-dasharray="5 3"></rect><text x="653" y="216" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Cell 4 (new)</text><text x="653" y="232" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">tenants U–Z</text><rect x="588" y="242" width="130" height="20" rx="4" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1"></rect><text x="653" y="256" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">app servers</text><rect x="588" y="268" width="130" height="20" rx="4" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1"></rect><text x="653" y="282" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">cache</text><rect x="588" y="294" width="130" height="20" rx="4" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1"></rect><text x="653" y="308" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">database</text><line x1="496" y1="154" x2="653" y2="194" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#cb1202)"></line><text x="24" y="352" font-size="11.5" fill="var(--cds-text-secondary)">With 4 cells, a failure confined to one cell affects about 25% of tenants; deploys roll out one cell at a time.</text><text x="24" y="370" font-size="11.5" fill="var(--cds-text-secondary)">Growth means adding cells of a fixed, tested size, not making one system ever larger.</text></svg></figure>
+<h2 id="the-cell-router-and-the-partition-key">3. The cell router and
+the partition key</h2>
+<p>Something has to send each request to the right cell. AWS’s guidance
+calls this the <strong>cell router</strong> and says it should be “the
+thinnest possible layer”: it routes requests to the right cell, and does
+nothing else. The router is the one component shared by all cells, so
+it’s the remaining source of a full outage. Every feature added to it
+increases the risk.</p>
+<p>A good router:</p>
+<ul>
+<li><strong>Looks up the partition key</strong> in a request (from a
+hostname, a path, a header or a token) and maps it to a cell, using a
+mapping table pushed to it by the control plane and <strong>cached
+locally</strong>.</li>
+<li><strong>Keeps working when the control plane is down.</strong> If
+the service that manages cell assignments is unavailable, the router
+keeps routing with its last known map. It can’t place new customers, but
+existing ones are unaffected.</li>
+<li><strong>Has no business logic</strong> and no per-request calls to
+databases.</li>
+<li>Is <strong>deployed carefully</strong>, since its blast radius is
+everything. Some systems even replicate the router per cell, using DNS
+(one hostname per cell, such as <code>cell-4.api.example.com</code>) so
+that the only global layer is DNS itself.</li>
+</ul>
+<h3 id="choosing-the-partition-key">Choosing the partition key</h3>
+<p>The partition key has to match what AWS calls “the grain of the
+service”: the natural unit that requests belong to, with minimal
+interaction across units. Common choices:</p>
+<ul>
+<li><strong>Customer, tenant or account ID</strong> in B2B SaaS. Almost
+every request belongs to one tenant, and tenants rarely interact.</li>
+<li><strong>Resource ID</strong> (a queue, a table, a volume) in
+infrastructure services.</li>
+<li><strong>Workspace or organization</strong> in collaboration
+tools.</li>
+<li><strong>User ID</strong> in some consumer services, though social
+features often cut across users.</li>
+</ul>
+<p>A bad partition key shows up as lots of <strong>cross-cell
+traffic</strong>: requests that need data from several cells. Each such
+request widens the blast radius again (a failure in cell 3 now breaks
+requests routed to cell 1) and complicates consistency.</p>
+<h3 id="mapping-keys-to-cells">Mapping keys to cells</h3>
+<p>The mapping can be:</p>
+<ul>
+<li><strong>A hash</strong> of the key, modulo the number of cells. This
+is simple but makes adding cells hard, because most keys move.
+Consistent hashing (covered in an earlier reading) reduces this.</li>
+<li><strong>A lookup table</strong> (key → cell) stored by the control
+plane. This is the most common choice in practice. It lets you place
+customers deliberately: big customers in their own cells, new customers
+in the newest cell, and specific customers moved for isolation or
+balance.</li>
+<li><strong>Ranges</strong> of keys per cell, which work when keys are
+ordered.</li>
+</ul>
+<h2 id="sizing-and-placing-cells">4. Sizing and placing cells</h2>
+<p>Cell size is a trade-off:</p>
+<ul>
+<li><strong>Smaller cells</strong> mean a smaller blast radius and
+cheaper testing at full scale, but more cells to operate, more overhead
+per cell (each needs its own load balancer, database and so on) and more
+chance a big customer doesn’t fit.</li>
+<li><strong>Larger cells</strong> are more efficient but bring back the
+blast radius and scaling problems cells are meant to solve.</li>
+</ul>
+<p>A key principle is to <strong>cap the size of a cell</strong> and
+test it at that size. Instead of a single system that grows without
+limit, you have many copies of a system whose maximum size you’ve
+actually load tested. Growth means adding cells, which is a known
+operation, rather than discovering new limits in production.</p>
+<p><strong>Placement</strong> decides which customers go in which cell.
+Common policies are to fill the newest cell, to balance by load rather
+than customer count, to isolate the largest or noisiest customers, and
+to separate internal or test accounts into a “canary” cell that gets
+changes first.</p>
+<h2 id="control-planes-data-planes-and-static-stability">5. Control
+planes, data planes and static stability</h2>
+<p>Cell-based systems lean heavily on the distinction between two
+planes, which AWS uses throughout its own designs:</p>
+<ul>
+<li>The <strong>data plane</strong> handles the actual requests: the
+router and the cells.</li>
+<li>The <strong>control plane</strong> does administration: creating and
+deleting cells, placing and moving customers, publishing the routing
+map, scaling.</li>
+</ul>
+<p>Control planes are usually more complex, change more often and fail
+more often than data planes. A design is <strong>statically
+stable</strong> if the data plane keeps working when the control plane
+fails. In AWS’s own words in the Builders’ Library article “Static
+stability using Availability Zones”, the idea is that the system keeps
+operating in its current state without needing to make changes during an
+impairment.</p>
+<p>For cells, this means:</p>
+<ul>
+<li>The router uses a cached routing map and doesn’t call the control
+plane per request.</li>
+<li>Each cell is provisioned with enough capacity in advance, rather
+than relying on autoscaling (a control-plane action) to survive a
+failure elsewhere.</li>
+<li>Moving customers between cells is a control-plane operation that can
+be paused if it misbehaves, without affecting live traffic.</li>
+</ul>
+<h2 id="shuffle-sharding">6. Shuffle sharding</h2>
+<p>Cells divide customers into disjoint groups. <strong>Shuffle
+sharding</strong>, described by Colm MacCárthaigh of AWS, is a way to
+get much stronger isolation from the same number of servers.</p>
+<p>Imagine 8 workers serving many customers.</p>
+<ul>
+<li><strong>No sharding:</strong> every customer can be sent to every
+worker. A poison request that crashes workers, retried across the fleet,
+takes all 8 down. Blast radius: 100%.</li>
+<li><strong>Regular sharding:</strong> split the 8 workers into 4 shards
+of 2, and assign each customer to one shard. A poison customer kills its
+shard, affecting 1 in 4 customers (25%).</li>
+<li><strong>Shuffle sharding:</strong> give each customer its own random
+combination of 2 of the 8 workers. There are 28 possible pairs. A poison
+customer kills its 2 workers, but only customers with <em>exactly the
+same pair</em> lose both their workers: about 1 in 28, or 3.6%.
+Customers that share one worker with the bad customer still have their
+other worker, as long as clients retry on another worker. The Builders’
+Library article calls this 7 times better than regular sharding.</li>
+</ul>
+<p>The numbers improve rapidly with scale. <strong>Amazon Route
+53</strong> assigns each customer’s hosted zone a shuffle shard of
+<strong>4</strong> out of <strong>2,048</strong> virtual name servers.
+That allows about <strong>730 billion</strong> different shuffle shards,
+and Route 53 assigns them so that <strong>no two customer domains share
+more than 2</strong> name servers. A DDoS attack against one customer’s
+domain saturates its 4 name servers, but every other customer still has
+at least 2 name servers unaffected.</p>
+<p>Two requirements make it work:</p>
+<ol type="1">
+<li><strong>Clients must be fault tolerant</strong>: they must retry on
+another member of their shard when one fails. Without retries, sharing
+one worker with a bad customer still hurts.</li>
+<li><strong>Assignment must be managed</strong>, especially for stateful
+systems, to guarantee limits on overlap. Random assignment gives good
+odds; a managed assignment (like Route 53’s) gives guarantees.</li>
+</ol>
+<p>Shuffle sharding and cells combine well: cells limit the blast radius
+of deploys and shared state, while shuffle sharding within or across
+cells protects against per-customer problems like poison requests or
+noisy neighbors.</p>
+<h2 id="availability-zones-as-cells-slacks-migration">7. Availability
+zones as cells: Slack’s migration</h2>
+<p>An <strong>availability zone (AZ)</strong> is a set of one or more
+data centers within a cloud region, with independent power and
+networking, connected to other AZs by low-latency links. Most cloud
+architectures already spread replicas across three AZs. Slack’s 2023
+engineering post describes how they turned that into a cellular
+design.</p>
+<p>The trigger was a <strong>gray failure</strong> on <strong>June 30,
+2021</strong>. A network link connecting one AZ to the other AZs in
+<code>us-east-1</code> began to fail intermittently. It was removed
+automatically, then put back into service after passing automated
+checks, and the same faults returned hours later before the link was
+permanently removed. During the problem, different components had
+different views of which backends were healthy: some could reach a
+server, others couldn’t. This is the definition of a gray failure, and
+it’s much harder to handle than a clean outage, because health checks
+pass while users see errors.</p>
+<p>Slack’s conclusion was that they needed to be able to <strong>remove
+an entire AZ from service quickly</strong>, whatever the cause, and that
+this required each AZ to act as a cell. Their design goals were:</p>
+<ul>
+<li>remove as much traffic as possible from an AZ <strong>within 5
+minutes</strong>;</li>
+<li>do it <strong>without user-visible errors</strong>;</li>
+<li>drain and undrain <strong>incrementally</strong>, in steps as small
+as <strong>1%</strong>;</li>
+<li>make sure the drain mechanism <strong>doesn’t depend on anything in
+the AZ being drained</strong>.</li>
+</ul>
+<p>The key concept was <strong>siloing</strong>: a service is siloed if
+it only receives traffic from, and sends traffic to, servers in its own
+AZ. A siloed service behaves like N separate copies, one per AZ, so
+shifting traffic away from an AZ at the edge shifts it away from the
+whole stack in that AZ.</p>
+<p>The drain mechanism used Envoy’s weighted clusters and dynamic
+runtime configuration. Slack’s control plane sends new weights to the
+edge Envoy load balancers. Setting an AZ’s weight to zero sends new
+requests elsewhere while in-flight requests finish, and the change
+propagates in seconds. Moving the most critical user-facing services to
+this model took about a year and a half.</p>
+<p>The lesson for other teams: you may already have the raw material for
+cells in your AZ layout. What’s usually missing is siloing (services
+calling across AZs freely) and a tested, fast way to drain.</p>
+<h2 id="operating-cells">8. Operating cells</h2>
+<h3 id="deploying-cell-by-cell">Deploying cell by cell</h3>
+<p>Cells make <strong>staged deployment</strong> natural. A typical
+rollout goes to a canary cell with internal or low-risk customers, then
+one production cell, waits and watches metrics, then proceeds in waves.
+A bad change is caught when it affects a small fraction of customers.
+This is the progressive delivery idea applied to infrastructure, and it
+works for configuration, schema changes and dependency upgrades too, not
+just code.</p>
+<h3 id="observability-per-cell">Observability per cell</h3>
+<p>Dashboards and alerts need a <strong>cell dimension</strong>. An
+error rate of 2% globally might be 20% in one cell and zero elsewhere,
+and the per-cell view is what tells you whether to drain, roll back or
+move a customer.</p>
+<h3 id="migrating-customers-between-cells">Migrating customers between
+cells</h3>
+<p>Customers sometimes need to move: to rebalance load, to isolate a
+large customer, or to empty a cell for retirement. Migration means
+copying the customer’s data to the new cell, keeping it in sync, then
+switching the routing entry and draining in-flight work. It’s the
+hardest operational capability to build, and it’s similar to the live
+data migrations covered in the Stripe DocDB reading. Teams that build
+cells without migration end up with permanently unbalanced cells.</p>
+<h3 id="cross-cell-concerns">Cross-cell concerns</h3>
+<p>Some things don’t fit in a cell:</p>
+<ul>
+<li><strong>Global data</strong>, such as user accounts that can belong
+to several tenants, billing, or a global search index.</li>
+<li><strong>Cross-tenant features</strong>, such as sharing between
+organizations or Slack Connect-style shared channels.</li>
+<li><strong>Analytics</strong> across all customers.</li>
+</ul>
+<p>Common approaches are to keep these in a small number of carefully
+hardened global services, replicate read-only data into every cell, or
+move cross-tenant flows to asynchronous messaging so a cell’s failure
+delays them rather than breaking them. Each global service is a hole in
+the isolation, so it should be small and stable.</p>
+<h2 id="costs-and-when-cells-are-worth-it">9. Costs and when cells are
+worth it</h2>
+<p>Cells aren’t free:</p>
+<ul>
+<li><strong>Duplication:</strong> each cell needs its own databases,
+caches and load balancers, so overhead is higher than one shared system,
+especially with many small cells. (AWS’s guidance notes that a cell
+design doesn’t necessarily mean doubling infrastructure, but there is
+overhead.)</li>
+<li><strong>Operational complexity:</strong> more deployments, more
+dashboards, more databases to patch, and new tooling for routing,
+placement and migration.</li>
+<li><strong>Uneven load:</strong> one cell can run hot while others are
+idle, unless placement and migration are good.</li>
+<li><strong>Cross-cell features</strong> become harder to build.</li>
+</ul>
+<p>Cells tend to pay off when:</p>
+<ul>
+<li>you’re a <strong>multi-tenant service</strong> where one tenant’s
+problems shouldn’t affect others;</li>
+<li>your <strong>availability target</strong> is high enough that a
+single global outage is unacceptable;</li>
+<li>you’re <strong>large enough</strong> that scaling one system further
+means entering untested territory;</li>
+<li>a <strong>natural partition key</strong> exists with little
+cross-partition traffic.</li>
+</ul>
+<p>For a smaller service, cheaper steps get much of the benefit: staged
+deploys, per-tenant rate limits and quotas, bulkheads for dependencies,
+and running across AZs with a tested way to drain one. Many
+organizations start with “AZ as a cell”, as Slack did, and only move to
+finer-grained cells later.</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li><strong>Blast radius</strong> is the share of users a failure
+affects. Redundancy doesn’t shrink it for bad deploys, poison requests,
+noisy tenants or shared dependencies.</li>
+<li>A <strong>cell</strong> is a complete, independent copy of the
+workload that <strong>shares no state</strong> with other cells and
+serves a subset of customers chosen by a <strong>partition
+key</strong>.</li>
+<li>The <strong>cell router</strong> must be the <strong>thinnest
+possible layer</strong>, using a locally cached map so it keeps working
+when the control plane is down.</li>
+<li>Choose a partition key that matches the <strong>grain of the
+service</strong>; cross-cell traffic erodes isolation.</li>
+<li><strong>Cap and test cell size</strong>; grow by adding cells. Use
+<strong>static stability</strong>: the data plane survives control plane
+failures.</li>
+<li><strong>Shuffle sharding</strong> gives each customer a random
+subset of workers. With 2 of 8 workers, blast radius drops from 25% to
+about <strong>3.6%</strong> (1/28). <strong>Route 53</strong> uses 4 of
+<strong>2,048</strong> name servers (about <strong>730 billion</strong>
+combinations, no two domains sharing more than 2). Clients must
+retry.</li>
+<li><strong>Slack</strong> treated <strong>AZs as cells</strong> after a
+June 2021 <strong>gray failure</strong>, aiming to drain an AZ in
+<strong>5 minutes</strong> in <strong>1%</strong> steps with Envoy
+weights, and siloing services within each AZ.</li>
+<li>Operate cells with <strong>cell-by-cell deploys</strong>,
+<strong>per-cell metrics</strong> and a <strong>customer
+migration</strong> capability; keep global services small.</li>
+<li>Cells cost <strong>duplication and complexity</strong>; they suit
+large, multi-tenant, high-availability services with a natural partition
+key.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>What’s the natural partition key for the main service you work on?
+How much traffic would cross partitions?</li>
+<li>Which of your services would cause a 100% outage with a single bad
+deploy today? What’s the cheapest way to reduce that?</li>
+<li>Could you drain one availability zone in five minutes right now?
+What would stop you?</li>
+<li>Where does shuffle sharding make more sense than cells, and where do
+you need both?</li>
+<li>Your largest customer generates 30% of the traffic. How would you
+place them in a cellular design?</li>
+<li>Which features in your product cut across tenants, and how would you
+keep them from breaking cell isolation?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>AWS Well-Architected, <a
+href="https://docs.aws.amazon.com/wellarchitected/latest/reducing-scope-of-impact-with-cell-based-architecture/what-is-a-cell-based-architecture.html">“Reducing
+the Scope of Impact with Cell-Based Architecture”</a> (cells, cell
+router, control plane, partition key)</li>
+<li>Colm MacCárthaigh, <a
+href="https://aws.amazon.com/builders-library/workload-isolation-using-shuffle-sharding">“Workload
+isolation using shuffle-sharding”</a>, Amazon Builders’ Library,
+December 2019</li>
+<li>Colm MacCárthaigh, <a
+href="https://aws.amazon.com/blogs/architecture/shuffle-sharding-massive-and-magical-fault-isolation">“Shuffle
+Sharding: Massive and Magical Fault Isolation”</a>, AWS Architecture
+Blog, April 2014</li>
+<li>Cooper Bethea, <a
+href="https://slack.engineering/slacks-migration-to-a-cellular-architecture/">“Slack’s
+Migration to a Cellular Architecture”</a>, Slack Engineering, August
+2023</li>
+<li>Becky Weiss and Mike Furr, “Static stability using Availability
+Zones”, Amazon Builders’ Library</li>
+<li>AWS Well-Architected Reliability Pillar, REL10: “Use bulkhead
+architectures to limit scope of impact”</li>
+<li>P. Huang et al., “Gray Failure: The Achilles’ Heel of Cloud-Scale
+Systems”, HotOS 2017</li>
+<li>Michael Nygard, <em>Release It!</em> (Pragmatic Bookshelf, 2nd
+ed. 2018), on bulkheads</li>
+<li>Peter Vosshall, “How AWS Minimizes the Blast Radius of Failures”,
+AWS re:Invent 2018</li>
+</ul>
+<p><em>Note on verification: the AWS cell definitions and router
+principles, the shuffle-sharding examples and Route 53 numbers, and
+Slack’s incident timeline, design goals, siloing and drain mechanism
+were read from the linked pages today. The static stability article, the
+Reliability Pillar entry, the gray failure paper, Nygard’s book and the
+re:Invent talk are cited from memory and weren’t re-fetched; DoorDash’s
+and Roblox’s cellular work is mentioned only in passing for the same
+reason.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/infrastructure.html">Infrastructure</a><a class="chip" href="/topics/distributed-systems.html">Distributed Systems</a></div>
+          <div class="daynav"><a href="/reading/cache-eviction.html"><div class="kicker">← Older · Dec 1</div><div class="t">Cache eviction algorithms: from LRU to TinyLFU, S3-FIFO and SIEVE</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
