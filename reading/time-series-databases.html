@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Time-series databases: how metrics storage handles millions of points per second · The Daily Commit</title>
+  <meta name="description" content="What makes time-series workloads different and how databases are built for them. Covers the data model (series, labels, samples), write and query patterns, Facebook&#x27;s Gorilla and its delta-of-delta and XOR compression, the Prometheus TSDB (head block, WAL, two-hour blocks, compaction, inverted index), the cardinality problem and series churn, downsampling and retention, long-term and distributed storage (Thanos, Cortex/Mimir, VictoriaMetrics), columnar and relational approaches (InfluxDB 3, ClickHouse, TimescaleDB), and a capacity-planning method.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Time-series databases: how metrics storage handles millions of points per second</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>15 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#what-makes-time-series-data-different">What makes time-series
+data different</a><a href="#gorilla-compressing-points-to-a-couple-of-bytes">Gorilla:
+compressing points to a couple of bytes</a><a href="#inside-the-prometheus-tsdb">Inside the Prometheus TSDB</a><a href="#cardinality-the-problem-that-bites-everyone">Cardinality: the
+problem that bites everyone</a><a href="#downsampling-and-retention">Downsampling and retention</a><a href="#beyond-one-machine">Beyond one machine</a><a href="#other-approaches-columnar-and-relational">Other approaches:
+columnar and relational</a><a href="#a-capacity-planning-method">A capacity-planning method</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 15 min left</div>
+      </nav>
+      <article class="article" data-slug="time-series-databases" data-minutes="15">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/databases.html">Databases</a> · December 3, 2026 · 15 min</div>
+        <h1>Time-series databases: how metrics storage handles millions of points per second</h1>
+        <p class="dek">What makes time-series workloads different and how databases are built for them. Covers the data model (series, labels, samples), write and query patterns, Facebook&#x27;s Gorilla and its delta-of-delta and XOR compression, the Prometheus TSDB (head block, WAL, two-hour blocks, compaction, inverted index), the cardinality problem and series churn, downsampling and retention, long-term and distributed storage (Thanos, Cortex/Mimir, VictoriaMetrics), columnar and relational approaches (InfluxDB 3, ClickHouse, TimescaleDB), and a capacity-planning method.</p>
+<p>A time series is a sequence of values indexed by time: CPU usage
+every 15 seconds, request latency per minute, the temperature from a
+sensor, the price of a stock. Individually these are tiny, just a
+timestamp and a number. But a medium-sized company’s monitoring system
+may track millions of series, each producing a point every few seconds,
+which adds up to hundreds of thousands or millions of writes per second,
+almost all of them appends of “now”. Queries look different too: nobody
+asks for one point; they ask for the average over the last hour, grouped
+by service, for a dashboard that refreshes every 30 seconds.
+General-purpose databases can store this data, but specialized
+time-series databases (TSDBs) do it with a fraction of the storage and
+far better query speed, by exploiting how regular the data is. This
+piece explains how, using Facebook’s Gorilla paper and the Prometheus
+TSDB as the main examples, and then covers the problems that bite in
+production: cardinality, churn, retention and scaling beyond one
+machine.</p>
+<h2 id="what-makes-time-series-data-different">1. What makes time-series
+data different</h2>
+<p>The <strong>data model</strong> used by most modern metrics systems
+(Prometheus, OpenTelemetry metrics, InfluxDB, VictoriaMetrics) looks
+like this:</p>
+<pre class="text"><code>http_requests_total{service=&quot;checkout&quot;, method=&quot;POST&quot;, status=&quot;200&quot;, pod=&quot;checkout-7f9c&quot;}
+  → (1764730800, 18234), (1764730815, 18301), (1764730830, 18377), ...</code></pre>
+<ul>
+<li>A <strong>metric name</strong>
+(<code>http_requests_total</code>).</li>
+<li>A set of <strong>labels</strong> (also called tags or dimensions):
+key-value pairs that identify <em>which</em> series this is.</li>
+<li>The metric name plus the full label set identifies a
+<strong>series</strong>.</li>
+<li>Each series is a sequence of <strong>samples</strong>: (timestamp,
+value) pairs, where the value is usually a 64-bit float.</li>
+</ul>
+<p>The <strong>workload</strong> has distinctive features:</p>
+<ul>
+<li><strong>Writes are append-mostly and arrive roughly in time
+order.</strong> Updates to old data are rare, and late or out-of-order
+points are the exception.</li>
+<li><strong>Write volume is high and steady.</strong> A Prometheus
+server scraping 10,000 targets with 1,000 series each every 15 seconds
+ingests about 670,000 samples per second, all day.</li>
+<li><strong>Recent data is queried far more than old data.</strong>
+Dashboards and alerts look at the last few minutes or hours.</li>
+<li><strong>Queries scan ranges and aggregate.</strong> “Rate of
+requests per second over 5-minute windows, summed by service, for the
+last 6 hours” touches many series and many points but returns a small
+result.</li>
+<li><strong>Old data loses value.</strong> Per-second detail from last
+year is rarely needed; hourly averages might be.</li>
+<li><strong>Deletes are by time.</strong> Retention drops whole time
+ranges, not individual rows.</li>
+</ul>
+<p>A relational table with an index on
+<code>(series_id, timestamp)</code> can handle this at small scale. At
+large scale it wastes space (a B-tree index entry and row header per 16
+bytes of actual data), struggles with the write rate, and has to read
+far more bytes than necessary for range scans. TSDBs are built to avoid
+this.</p>
+<h2 id="gorilla-compressing-points-to-a-couple-of-bytes">2. Gorilla:
+compressing points to a couple of bytes</h2>
+<p>In 2015 Facebook published <strong>“Gorilla: A Fast, Scalable,
+In-Memory Time Series Database”</strong> at VLDB. Facebook’s monitoring
+system had outgrown its HBase-based storage: queries were too slow for
+interactive debugging. Gorilla was an in-memory cache in front of it
+holding the most recent day or so of data, and it was later released as
+open source under the name <strong>Beringei</strong> (2017). Facebook
+described Beringei as storing up to 10 billion unique series and serving
+18 million queries per minute, with a p95 read latency of about 65
+microseconds.</p>
+<p>Keeping that much data in memory required aggressive compression. A
+raw point is 16 bytes: a 64-bit timestamp and a 64-bit float. Gorilla’s
+insight was that consecutive points in a series are highly predictable,
+so it stores the <em>difference</em> from the prediction, using as few
+bits as possible. Facebook reported compressing real-world data by more
+than 90%; the paper reports an average of about 1.37 bytes per
+point.</p>
+<h3 id="timestamps-delta-of-delta">Timestamps: delta of delta</h3>
+<p>Metrics are usually collected at fixed intervals, say every 60
+seconds. So the <strong>delta</strong> between consecutive timestamps is
+almost always the same, and the <strong>delta of delta</strong> (the
+change in the interval) is almost always zero.</p>
+<p>Gorilla stores each block’s first timestamp in full, then the first
+delta, and after that only the delta of delta, using a variable-length
+code:</p>
+<ul>
+<li>A delta of delta of <strong>0</strong> is stored as a single
+<code>0</code> bit.</li>
+<li>Small values (in the paper, within about ±64) use a 2-bit prefix
+plus 7 bits.</li>
+<li>Larger ranges use longer prefixes and more bits, with a full 32-bit
+fallback.</li>
+</ul>
+<p>For a series scraped on schedule, most timestamps cost <strong>1
+bit</strong>.</p>
+<h3 id="values-xor-with-the-previous-value">Values: XOR with the
+previous value</h3>
+<p>Floating-point values are harder, but consecutive values are often
+identical or close. Gorilla XORs each value with the previous one:</p>
+<ul>
+<li>If the value is <strong>unchanged</strong>, the XOR is zero, stored
+as a single <code>0</code> bit.</li>
+<li>If it changed, the XOR has a run of <strong>leading zeros</strong>
+and <strong>trailing zeros</strong> (because close floats share the
+sign, exponent and high-order mantissa bits), with a block of
+“meaningful” bits in the middle. Gorilla stores a control bit or two,
+and either reuses the previous window of meaningful bits or stores the
+new number of leading zeros (5 bits) and the length of the meaningful
+block (6 bits), followed by the meaningful bits themselves.</li>
+</ul>
+<p>Counters that increase slowly, gauges that rarely change and integers
+stored as floats all compress very well. Truly random values compress
+poorly, but those are uncommon in monitoring.</p>
+<figure class="diagram"><svg viewBox="0 0 760 344" role="img" aria-label="Worked example of Gorilla compression: timestamps stored as delta of delta and values stored as XOR with the previous value, so regular series need only a bit or two per point" font-size="13"><text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Why time series compress so well: Gorilla encoding</text><text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Raw, each point is 16 bytes (a 64-bit timestamp and a 64-bit float). Most neighbours barely differ, so store the difference.</text><rect x="16" y="66" width="728" height="124" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.10" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect><text x="24" y="86" font-size="12.5" font-weight="600" fill="var(--cds-text-primary)">Timestamps: delta of delta</text><text x="24" y="108" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">t (s)</text><text x="170" y="108" font-size="11.5" font-weight="600" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">1000</text><text x="280" y="108" font-size="11.5" font-weight="600" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">1060</text><text x="390" y="108" font-size="11.5" font-weight="600" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">1120</text><text x="500" y="108" font-size="11.5" font-weight="600" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">1181</text><text x="630" y="108" font-size="11.5" font-weight="600" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">1241</text><text x="24" y="130" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">delta</text><text x="170" y="130" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">—</text><text x="280" y="130" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">60</text><text x="390" y="130" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">60</text><text x="500" y="130" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">61</text><text x="630" y="130" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">60</text><text x="24" y="152" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">delta of delta</text><text x="170" y="152" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">—</text><text x="280" y="152" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">—</text><text x="390" y="152" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">0</text><text x="500" y="152" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">+1</text><text x="630" y="152" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">−1</text><text x="24" y="174" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">bits stored</text><text x="170" y="174" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">64</text><text x="280" y="174" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">14</text><text x="390" y="174" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">1</text><text x="500" y="174" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">9</text><text x="630" y="174" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">9</text><rect x="16" y="200" width="728" height="104" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.10" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect><text x="24" y="220" font-size="12.5" font-weight="600" fill="var(--cds-text-primary)">Values: XOR with the previous value</text><text x="24" y="242" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">value</text><text x="170" y="242" font-size="11.5" font-weight="600" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">12.0</text><text x="280" y="242" font-size="11.5" font-weight="600" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">12.0</text><text x="390" y="242" font-size="11.5" font-weight="600" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">12.0</text><text x="500" y="242" font-size="11.5" font-weight="600" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">12.5</text><text x="630" y="242" font-size="11.5" font-weight="600" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">12.5</text><text x="24" y="264" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">XOR with prev</text><text x="170" y="264" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">—</text><text x="280" y="264" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">0</text><text x="390" y="264" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">0</text><text x="500" y="264" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">few bits differ</text><text x="630" y="264" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">0</text><text x="24" y="286" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">bits stored</text><text x="170" y="286" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">64</text><text x="280" y="286" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">1</text><text x="390" y="286" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">1</text><text x="500" y="286" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">~2+11+n</text><text x="630" y="286" font-size="11.5" font-weight="400" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">1</text><text x="24" y="322" font-size="11.5" fill="var(--cds-text-secondary)">Scraped every 60 s, delta of delta is usually 0 (1 bit). Unchanged values cost 1 bit; a change stores only the differing bits.</text><text x="24" y="338" font-size="11.5" fill="var(--cds-text-secondary)">Bit counts follow the Gorilla paper's scheme (header and first delta simplified). Prometheus uses a close variant.</text></svg></figure>
+<p>The cost is that the data can only be decoded
+<strong>sequentially</strong> within a block, because each point depends
+on the previous one. That’s fine for time-series queries, which read
+ranges anyway. Gorilla’s ideas (and close variants) are now used in
+Prometheus, InfluxDB, VictoriaMetrics, M3 and many others.</p>
+<h2 id="inside-the-prometheus-tsdb">3. Inside the Prometheus TSDB</h2>
+<p>Prometheus is the most widely used open-source metrics system, and
+its storage engine, rewritten from scratch for Prometheus 2.0 in 2017 by
+Fabian Reinartz, is a good model of a modern single-node TSDB. The
+Prometheus team reported that 2.0 used 20-40% of the CPU and 33-50% of
+the disk space of version 1.8, and handled high series churn much
+better.</p>
+<h3 id="the-write-path-head-block-and-wal">The write path: head block
+and WAL</h3>
+<p>New samples go into the <strong>head block</strong>, which lives in
+memory. For each active series, the head keeps an open
+<strong>chunk</strong> of compressed samples (Gorilla-style encoding),
+up to about 120 samples per chunk. Full chunks are written to disk and
+memory-mapped, so the head doesn’t have to hold all of them in RAM.</p>
+<p>To survive crashes, every write is first appended to a
+<strong>write-ahead log</strong> (WAL) on disk, in <strong>128 MB
+segment files</strong>. After a restart, Prometheus replays the WAL to
+rebuild the head. WAL compression, enabled by default since version
+2.20, roughly halves its size. (The WAL reading covered the general
+principles.)</p>
+<h3 id="blocks-and-compaction">Blocks and compaction</h3>
+<p>Every <strong>two hours</strong>, the oldest part of the head is
+written out as an immutable <strong>block</strong>: a directory
+containing:</p>
+<ul>
+<li><code>chunks/</code>: the compressed samples, in segment files of up
+to 512 MB,</li>
+<li><code>index</code>: the series and their labels, plus an inverted
+index,</li>
+<li><code>meta.json</code>: the block’s time range and statistics,</li>
+<li><code>tombstones</code>: records of deleted data (deletion is lazy;
+tombstones mark data to skip until compaction removes it).</li>
+</ul>
+<p>In the background, <strong>compaction</strong> merges small blocks
+into larger ones covering longer time ranges, up to 10% of the retention
+period or 31 days, whichever is smaller. Larger blocks mean fewer files
+to open per query and a more compact index.</p>
+<p><strong>Retention</strong> is then trivial: when a whole block is
+older than the retention period (15 days by default), Prometheus deletes
+the directory. There’s no per-row deletion and no vacuuming.</p>
+<p>This design resembles an LSM tree (covered in an earlier reading): an
+in-memory buffer protected by a WAL, flushed to immutable sorted files,
+merged in the background. The difference is that the files are organized
+by <strong>time</strong> rather than by key, which matches how the data
+is queried and deleted.</p>
+<h3 id="the-inverted-index">The inverted index</h3>
+<p>A query like
+<code>http_requests_total{service="checkout", status=~"5.."}</code>
+first has to find the matching series. Each block’s index works like a
+search engine’s:</p>
+<ul>
+<li>Each series gets a numeric ID.</li>
+<li>For each <strong>label pair</strong>
+(<code>service="checkout"</code>), the index keeps a sorted
+<strong>postings list</strong> of series IDs that have it.</li>
+<li>Finding series matching several labels means
+<strong>intersecting</strong> postings lists; regular expressions are
+matched against the label’s values first, then their postings lists are
+combined.</li>
+</ul>
+<p>The series then point to their chunks, which are read and decoded for
+the requested time range. Because postings lists are per block, a query
+over the last hour only touches the head and maybe one block.</p>
+<h3 id="sizing">Sizing</h3>
+<p>The Prometheus documentation says it stores about <strong>1-2 bytes
+per sample</strong> on average and gives a simple capacity formula:</p>
+<pre class="text"><code>needed_disk_space = retention_time_seconds × ingested_samples_per_second × bytes_per_sample</code></pre>
+<p>At 100,000 samples per second, 15 days of retention and 2 bytes per
+sample, that’s about 260 GB. Real-world numbers vary with the data: an
+independent 2018 benchmark by Percona measured about 3 bytes per sample
+on its workload. The docs also make an important point: because
+compression works <em>within</em> a series, reducing the <strong>number
+of series</strong> saves more than reducing how often you scrape.</p>
+<h2 id="cardinality-the-problem-that-bites-everyone">4. Cardinality: the
+problem that bites everyone</h2>
+<p><strong>Cardinality</strong> is the number of distinct series. It’s
+the main cost driver of a TSDB, more than the number of samples, because
+each active series needs memory in the head (labels, an open chunk,
+index entries) and space in every block’s index.</p>
+<p>The number of series for a metric is the product of its labels’
+distinct values:</p>
+<pre class="text"><code>http_request_duration_seconds_bucket
+  × 50 services × 10 endpoints × 5 methods × 6 status codes × 12 buckets × 20 pods
+  = 3.6 million series</code></pre>
+<p>That’s for one histogram metric. Add a label with unbounded values (a
+user ID, a request ID, a full URL with query parameters, an email
+address) and the count becomes effectively infinite, and the TSDB runs
+out of memory. This is called a <strong>cardinality explosion</strong>,
+and it’s one of the most common causes of monitoring outages.</p>
+<p>Practical rules:</p>
+<ul>
+<li><strong>Never use unbounded values as labels.</strong> User IDs,
+request IDs, raw URLs and error messages belong in logs or traces (the
+observability reading covered how exemplars link metrics to
+traces).</li>
+<li><strong>Watch per-metric series counts.</strong> Prometheus exposes
+its own head series count and has a TSDB status page showing the metrics
+and labels with the most series.</li>
+<li><strong>Drop or aggregate at ingestion</strong> with relabeling
+rules, for example removing a <code>pod</code> label from metrics where
+per-pod detail isn’t needed.</li>
+<li><strong>Set limits</strong> on series per scrape target or per
+tenant, so one bad deploy can’t take down the monitoring system.</li>
+</ul>
+<h3 id="series-churn">Series churn</h3>
+<p>A related problem is <strong>churn</strong>: series that appear
+briefly and disappear. In Kubernetes, each new pod name creates new
+series for every metric it exposes; a deployment that restarts 200 pods
+creates 200 new sets of series, and the old ones stop receiving data but
+stay in the index for their block’s time range. Over a day of frequent
+deploys or autoscaling, the total number of series seen can be many
+times the number active at any moment. This was one of the main
+motivations for the Prometheus 2.0 rewrite: the old design kept one file
+per series, which fell apart with heavy churn. Even so, high churn
+increases memory, index size and query cost, so labels like pod name
+should be used deliberately.</p>
+<h2 id="downsampling-and-retention">5. Downsampling and retention</h2>
+<p>Not all data needs full resolution forever. Common patterns:</p>
+<ul>
+<li><strong>Tiered retention:</strong> keep raw data for days or weeks,
+then 5-minute aggregates for months, then 1-hour aggregates for
+years.</li>
+<li><strong>Downsampling</strong> keeps several aggregates per interval
+(min, max, sum, count, and sometimes last), so you can still compute
+averages and see peaks. Storing only the average hides spikes, which are
+often exactly what you’re looking for.</li>
+<li><strong>Recording rules</strong> (in Prometheus) or
+<strong>continuous aggregates</strong> (in TimescaleDB) precompute
+expensive queries, like per-service request rates, so dashboards read a
+small number of pre-aggregated series instead of thousands of raw
+ones.</li>
+</ul>
+<p>Counters need care. A <code>rate()</code> over a downsampled counter
+is only correct if the downsampling preserves counter resets, which is
+why systems like Thanos store special aggregates for counters.</p>
+<h2 id="beyond-one-machine">6. Beyond one machine</h2>
+<p>A single Prometheus server is deliberately simple: one node, local
+disk, no clustering. That raises three problems at scale: retention
+(local disks are finite), global queries (each server sees only its
+targets), and high availability (if the server dies, you lose data and
+alerts).</p>
+<p>The common solutions:</p>
+<ul>
+<li><strong>Thanos</strong> adds a sidecar next to each Prometheus that
+uploads completed two-hour blocks to <strong>object storage</strong>
+(S3, GCS). A query layer fans out to the sidecars for recent data and to
+a store gateway for historical blocks in object storage, deduplicating
+samples from HA pairs of Prometheus servers. A compactor downsamples old
+data in the bucket.</li>
+<li><strong>Cortex</strong> and its successor <strong>Grafana
+Mimir</strong> take the other approach: Prometheus servers (or agents)
+<strong>push</strong> samples via <code>remote_write</code> to a
+horizontally scaled, multi-tenant cluster. Ingesters hold recent data in
+memory (with a WAL), replicate it across nodes, and write blocks to
+object storage, while queriers read from both. Series are spread across
+ingesters by consistent hashing.</li>
+<li><strong>VictoriaMetrics</strong> and <strong>M3</strong> (from Uber)
+are separate TSDBs designed for high ingestion and compression that
+accept Prometheus remote writes and its query language.</li>
+</ul>
+<p>Across all of these, the pattern is the same: <strong>recent data hot
+and in memory, older data as immutable compressed blocks in cheap object
+storage</strong>, with an index to find the right blocks. This is very
+similar to the lakehouse pattern from the Parquet and Iceberg reading,
+applied to metrics.</p>
+<h2 id="other-approaches-columnar-and-relational">7. Other approaches:
+columnar and relational</h2>
+<p>Not every time-series store follows the Prometheus model.</p>
+<ul>
+<li><strong>InfluxDB</strong> started with a custom engine (TSM, a
+time-structured merge tree). InfluxDB 3, built on the “IOx” project,
+moved to a <strong>columnar</strong> design using Apache Arrow,
+DataFusion and Parquet files in object storage, partly to handle high
+cardinality better: a columnar engine scans and filters columns rather
+than maintaining an index entry per series.</li>
+<li><strong>ClickHouse</strong> and other columnar OLAP databases
+(covered in the StarRocks reading) are increasingly used for metrics,
+logs and events together. A <code>MergeTree</code> table sorted by
+<code>(metric, labels, timestamp)</code> with codecs like
+<code>Delta</code>, <code>DoubleDelta</code> and <code>Gorilla</code>
+(yes, named after the paper) compresses well and supports arbitrary SQL.
+They handle high-cardinality data better than index-per-series TSDBs, at
+the cost of being less specialized for PromQL-style queries.</li>
+<li><strong>TimescaleDB</strong> is a Postgres extension. It partitions
+a table by time into <strong>chunks</strong> (“hypertables”), compresses
+older chunks into a columnar format, and adds continuous aggregates. Its
+main appeal is that it’s Postgres: SQL, joins with relational data,
+existing tools and operational knowledge.</li>
+</ul>
+<p>The trade-off is roughly: a purpose-built metrics TSDB gives the best
+compression and PromQL support for classic monitoring; a columnar
+database gives flexibility and better handling of high-cardinality,
+event-like data; a relational extension gives SQL and joins with
+business data.</p>
+<h2 id="a-capacity-planning-method">8. A capacity-planning method</h2>
+<p>Before deploying or scaling a TSDB, estimate:</p>
+<ol type="1">
+<li><strong>Active series.</strong> Count targets × series per target.
+Check with the TSDB’s own metrics
+(<code>prometheus_tsdb_head_series</code> in Prometheus) once
+running.</li>
+<li><strong>Churn.</strong> How many new series per hour (deploys,
+autoscaling, short-lived jobs)? The total series per block can be much
+higher than the active count.</li>
+<li><strong>Sample rate.</strong> Active series ÷ scrape interval. 1
+million series at 15-second intervals is about 67,000 samples per
+second.</li>
+<li><strong>Disk.</strong> Samples per second × retention × 1-2 bytes
+(measure your real ratio), plus headroom. The Prometheus docs recommend
+setting size-based retention to at most 80-85% of the allocated
+disk.</li>
+<li><strong>Memory.</strong> Driven mostly by active series in the head,
+plus query working sets. Measure under realistic load rather than
+relying on rules of thumb.</li>
+<li><strong>Query load.</strong> Count dashboards × panels × refresh
+rate, plus alert rules × evaluation frequency. Expensive queries that
+touch many series are often the real bottleneck; recording rules
+help.</li>
+</ol>
+<p>Then set <strong>limits</strong> (series per target, per tenant, per
+query) so that the system degrades predictably rather than falling over
+when someone adds a bad label.</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>A <strong>series</strong> is a metric name plus a label set; each
+holds (timestamp, value) <strong>samples</strong>. Workloads are
+append-heavy, recent-biased, range-and-aggregate, with deletes by
+time.</li>
+<li><strong>Gorilla</strong> (VLDB 2015) stores timestamps as
+<strong>delta of delta</strong> (usually 1 bit) and values as
+<strong>XOR with the previous value</strong> (1 bit if unchanged),
+compressing data by over 90%; its open-source successor
+<strong>Beringei</strong> handled up to <strong>10 billion</strong>
+series.</li>
+<li>The <strong>Prometheus TSDB</strong> writes to an in-memory
+<strong>head</strong> protected by a <strong>WAL</strong> (128 MB
+segments), cuts <strong>2-hour immutable blocks</strong> with chunks, an
+<strong>inverted index</strong> and tombstones,
+<strong>compacts</strong> them (up to 10% of retention or 31 days), and
+deletes whole blocks at retention (default <strong>15 days</strong>). It
+averages <strong>1-2 bytes per sample</strong>.</li>
+<li><strong>Cardinality</strong> (number of series) drives cost. Never
+use unbounded values as labels; watch per-metric series counts; set
+limits.</li>
+<li><strong>Churn</strong> from short-lived pods inflates the index even
+when active series are stable.</li>
+<li><strong>Downsampling</strong> should keep min, max, sum and count,
+and handle counter resets.</li>
+<li>At scale, <strong>Thanos</strong> (sidecar + object storage) and
+<strong>Cortex/Mimir</strong> (remote write to a cluster) keep recent
+data hot and old blocks in object storage.</li>
+<li><strong>Columnar</strong> engines (InfluxDB 3, ClickHouse) and
+<strong>relational</strong> ones (TimescaleDB) trade some specialization
+for flexibility and better high-cardinality handling.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Which metric in your system has the most series, and which label is
+responsible? Would anyone notice if you dropped it?</li>
+<li>A team wants to add <code>customer_id</code> as a label to latency
+metrics so they can find slow customers. What would you suggest
+instead?</li>
+<li>How much does pod churn from deploys and autoscaling add to your
+series count over a day?</li>
+<li>Why does Gorilla encoding make random access to a single point
+expensive, and why doesn’t that matter much for typical queries?</li>
+<li>When would you store metrics in ClickHouse or TimescaleDB rather
+than a Prometheus-compatible TSDB?</li>
+<li>Your Prometheus server needs a year of retention. Would you choose
+Thanos, Mimir or something else, and why?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>T. Pelkonen et al., “Gorilla: A Fast, Scalable, In-Memory Time
+Series Database”, VLDB 2015</li>
+<li>Meta Engineering, <a
+href="https://engineering.fb.com/core-data/beringei-a-high-performance-time-series-storage-engine/">“Beringei:
+A high-performance time series storage engine”</a>, February 2017</li>
+<li>Prometheus documentation, <a
+href="https://prometheus.io/docs/prometheus/latest/storage/">“Storage”</a>
+(blocks, WAL, compaction, retention, bytes per sample, capacity
+formula)</li>
+<li>Prometheus blog, <a
+href="https://prometheus.io/blog/2017/11/08/announcing-prometheus-2-0/">“Announcing
+Prometheus 2.0”</a>, November 2017</li>
+<li>Fabian Reinartz, “Writing a Time Series Database from Scratch”
+(2017) and talk <a
+href="https://www.slideshare.net/FabianReinartz/storing-16-bytes-at-scale-81282712">“Storing
+16 Bytes at Scale”</a></li>
+<li>Percona, <a
+href="https://www.percona.com/blog/2018/09/20/prometheus-2-times-series-storage-performance-analyses/">“Prometheus
+2 Times Series Storage Performance Analyses”</a>, September 2018</li>
+<li>Thanos, Grafana Mimir, VictoriaMetrics and M3 project
+documentation</li>
+<li>InfluxData, InfluxDB 3 / IOx architecture posts; ClickHouse
+documentation on column compression codecs; TimescaleDB documentation on
+hypertables, compression and continuous aggregates</li>
+</ul>
+<p><em>Note on verification: the Beringei figures (over 90% compression,
+10 billion series, 18 million queries per minute, ~65 µs p95 reads), the
+Prometheus storage details (two-hour blocks, 128 MB WAL segments, 512 MB
+chunk segments, compaction limits, 15-day default retention, 1-2 bytes
+per sample, capacity formula, 80-85% guidance), the Prometheus 2.0 CPU
+and disk improvements, and Percona’s ~3 bytes per sample were read from
+the linked pages today. The Gorilla paper’s 1.37 bytes per point and
+exact bit encodings, the ~120 samples per chunk, the
+Thanos/Mimir/VictoriaMetrics/M3 architectures, InfluxDB 3, ClickHouse
+codecs and TimescaleDB come from papers and documentation as I know them
+and weren’t re-fetched. The cardinality and sample-rate examples are
+illustrative arithmetic.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/databases.html">Databases</a><a class="chip" href="/topics/observability.html">Observability</a></div>
+          <div class="daynav"><a href="/reading/cell-based-architecture.html"><div class="kicker">← Older · Dec 2</div><div class="t">Cell-based architecture: limiting the blast radius</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
