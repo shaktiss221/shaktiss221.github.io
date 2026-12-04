@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monoliths, microservices and the modular middle: lessons from Shopify, Segment and Prime Video · The Daily Commit</title>
+  <meta name="description" content="What three well-known engineering write-ups teach about service boundaries. Covers what microservices actually buy and cost, Conway&#x27;s law, the distributed monolith, Shopify&#x27;s 2.8-million-line Rails monolith and its componentization with Packwerk (and the 2024 retrospective), Segment&#x27;s move from 140+ destination services back to one, Prime Video&#x27;s monitoring service moving from Step Functions and Lambda to a single process with a 90% cost reduction, what these cases do and don&#x27;t show, modular monolith techniques, when to extract a service, and how to migrate in either direction.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Monoliths, microservices and the modular middle: lessons from Shopify, Segment and Prime Video</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>17 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#what-microservices-buy-and-what-they-cost">What microservices
+buy, and what they cost</a><a href="#shopify-making-the-monolith-modular">Shopify: making the
+monolith modular</a><a href="#segment-from-140-services-back-to-one">Segment: from 140+
+services back to one</a><a href="#what-the-three-cases-have-in-common">What the three cases
+have in common</a><a href="#building-a-modular-monolith">Building a modular monolith</a><a href="#when-to-extract-a-service">When to extract a service</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 17 min left</div>
+      </nav>
+      <article class="article" data-slug="monoliths-microservices" data-minutes="17">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/case-study.html">Case Study</a> · December 4, 2026 · 17 min</div>
+        <h1>Monoliths, microservices and the modular middle: lessons from Shopify, Segment and Prime Video</h1>
+        <p class="dek">What three well-known engineering write-ups teach about service boundaries. Covers what microservices actually buy and cost, Conway&#x27;s law, the distributed monolith, Shopify&#x27;s 2.8-million-line Rails monolith and its componentization with Packwerk (and the 2024 retrospective), Segment&#x27;s move from 140+ destination services back to one, Prime Video&#x27;s monitoring service moving from Step Functions and Lambda to a single process with a 90% cost reduction, what these cases do and don&#x27;t show, modular monolith techniques, when to extract a service, and how to migrate in either direction.</p>
+<p>For about a decade, “break the monolith into microservices” was the
+default advice for growing engineering organizations. Then a series of
+public write-ups complicated the story. In 2018 Segment explained why it
+had merged more than 140 microservices back into one. In 2020 Shopify
+described how it chose to keep a 2.8-million-line Ruby on Rails monolith
+and make it modular instead of splitting it up. In 2023 a Prime Video
+team described cutting the cost of a monitoring system by 90% by moving
+it from a distributed serverless design into a single process, which set
+off a long online argument about whether microservices had failed. None
+of these cases says “microservices are bad.” Together they say something
+more useful: <strong>how you draw boundaries in your code and how you
+split your deployments are separate decisions</strong>, and the costs of
+distribution are easy to underestimate. This piece goes through the
+three cases in detail, then draws out the principles and practical
+techniques.</p>
+<h2 id="what-microservices-buy-and-what-they-cost">1. What microservices
+buy, and what they cost</h2>
+<p>It helps to be precise about what splitting a system into
+independently deployed services actually gives you. The benefits:</p>
+<ul>
+<li><strong>Independent deployment.</strong> A team can ship its service
+without coordinating a release with every other team.</li>
+<li><strong>Independent scaling.</strong> A CPU-heavy image service can
+run on different hardware, and at different scale, from a memory-heavy
+session service.</li>
+<li><strong>Fault isolation</strong>, if the boundaries and failure
+handling are right: a crash or memory leak in one process doesn’t take
+down the others. (The cell-based architecture reading covers this
+further.)</li>
+<li><strong>Technology choice</strong> per service: language, runtime,
+database.</li>
+<li><strong>Ownership.</strong> A service gives a team a clear area of
+responsibility, with its own on-call, dashboards and roadmap.</li>
+</ul>
+<p>The costs:</p>
+<ul>
+<li><strong>The network.</strong> An in-process function call takes
+nanoseconds and doesn’t fail on its own. A remote call takes up to
+milliseconds, can time out, can partially succeed, and needs
+serialization, retries and timeouts (see the resilience patterns
+reading).</li>
+<li><strong>Data consistency.</strong> Each service ideally owns its
+data, so operations that used to be one database transaction become
+distributed workflows: sagas, outboxes, eventual consistency (covered in
+the exactly-once and event sourcing readings).</li>
+<li><strong>Operations.</strong> Every service needs a build, deployment
+pipeline, dashboards, alerts, on-call, dependency updates and security
+patches. With dozens or hundreds of services, this fixed cost
+dominates.</li>
+<li><strong>Testing and debugging.</strong> Reproducing a bug that
+crosses five services is harder than stepping through one process. You
+need distributed tracing and contract tests.</li>
+<li><strong>Refactoring across boundaries.</strong> Moving
+responsibility from one service to another means changing APIs,
+migrating data and coordinating deploys. Inside one codebase, it’s a
+refactor your IDE can help with.</li>
+</ul>
+<p>Martin Fowler summarized the trade-off years ago with the term
+<strong>“microservice premium”</strong>: microservices carry a cost that
+only pays off once a system is complex enough, and he advised starting
+with a monolith in most cases (“MonolithFirst”).</p>
+<h3 id="conways-law">Conway’s law</h3>
+<p>Melvin Conway observed in 1968 that organizations design systems that
+mirror their communication structures. The modern reading is that
+architecture and team structure are linked: if three teams build a
+compiler, you’ll get a three-pass compiler. Microservices became popular
+partly as an <strong>organizational</strong> tool: give each team a
+service so teams can work independently. That’s a legitimate reason, but
+it means the right number of services depends on the number and shape of
+teams, not just the technical design. A 10-person team running 40
+services is usually paying the costs without the organizational
+benefit.</p>
+<h3 id="the-distributed-monolith">The distributed monolith</h3>
+<p>The worst outcome is a <strong>distributed monolith</strong>: a
+system split into services that still have to change together, deploy
+together and fail together. Signs include services that share a
+database, chains of synchronous calls where any failure breaks the whole
+request, and releases that need several services deployed in a specific
+order. You pay all the costs of distribution and get none of the
+independence.</p>
+<figure class="diagram"><svg viewBox="0 0 760 400" role="img" aria-label="Two-by-two grid of code modularity against number of deployable units: big ball of mud, modular monolith, distributed monolith and microservices" font-size="13"><text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Modularity and deployment are separate choices</text><text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Splitting into services changes the deployment axis. It does not, by itself, create good boundaries.</text><line x1="150" y1="340" x2="736" y2="340" stroke="var(--cds-chart-axis)" stroke-width="1.2"></line><line x1="150" y1="72" x2="150" y2="340" stroke="var(--cds-chart-axis)" stroke-width="1.2"></line><text x="443" y="362" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">Deployable units: one  →  many</text><text x="60" y="206" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)" transform="rotate(-90 60 206)">Boundaries in the code: weak  →  strong</text><rect x="160" y="210" width="284" height="122" rx="8" fill="var(--cds-chart-categorical-4)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-4)" stroke-width="1.25"></rect><text x="302" y="240" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Big ball of mud</text><text x="302" y="262" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">one deploy, everything calls everything</text><text x="302" y="280" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">simple to run, hard to change safely</text><text x="302" y="306" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">Shopify before componentization</text><rect x="452" y="210" width="284" height="122" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect><text x="594" y="240" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Distributed monolith</text><text x="594" y="262" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">many deploys, but changes and failures</text><text x="594" y="280" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">still cut across them: worst of both</text><text x="594" y="306" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">services that must change and deploy together</text><rect x="160" y="80" width="284" height="122" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect><text x="302" y="110" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Modular monolith</text><text x="302" y="132" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">one deploy, enforced component boundaries</text><text x="302" y="150" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">in-process calls, one database to run</text><text x="302" y="176" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">Shopify core with components + Packwerk</text><rect x="452" y="80" width="284" height="122" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect><text x="594" y="110" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Microservices</text><text x="594" y="132" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">independent deploys, data and teams</text><text x="594" y="150" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">pays network, ops and consistency costs</text><text x="594" y="176" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">works when boundaries are stable</text><text x="24" y="388" font-size="11.5" fill="var(--cds-text-secondary)">The usual path that works: get boundaries right inside one deployable first, then extract services where there is a concrete reason.</text></svg></figure>
+<h2 id="shopify-making-the-monolith-modular">2. Shopify: making the
+monolith modular</h2>
+<p>Shopify’s core application is one of the largest Ruby on Rails
+codebases in the world. In a September 2020 post, “Under Deconstruction:
+The State of Shopify’s Monolith”, Philip Müller described it as
+<strong>more than 2.8 million lines of Ruby code with 500,000
+commits</strong>, under continuous development since at least 2006 by
+hundreds of developers.</p>
+<h3 id="the-problem">The problem</h3>
+<p>The codebase had grown without enforced internal boundaries. Any
+piece of code could call any other. Shopify’s analysis found a dense
+dependency graph: every component depended on more than half of all the
+other components, with many circular dependencies. A central
+<code>Shop</code> model touched nearly everything. The practical effects
+were familiar: changes had unexpected side effects, it was hard to know
+who owned what, and onboarding was slow.</p>
+<h3 id="the-decision">The decision</h3>
+<p>Shopify had already considered and largely rejected splitting the
+core into microservices. An earlier post, “Deconstructing the Monolith”
+(2019, by Kirsten Westeinde), explained their reasoning: a monolith
+keeps one codebase, one deployment, one test suite and no network
+between components, and those advantages were worth keeping. The problem
+wasn’t that the code was deployed together; it was that the code had no
+boundaries. So they chose to build a <strong>modular
+monolith</strong>.</p>
+<p>The approach:</p>
+<ul>
+<li><strong>Reorganize by business domain.</strong> The code was
+regrouped into <strong>37 components</strong> in the main monolith,
+aligned with domains like checkout, delivery, merchandising and the
+online store, following domain-driven design. Each component has a
+<strong>public entry point</strong>, and the intent is that other
+components use only that.</li>
+<li><strong>Enforce the boundaries with tooling.</strong> Shopify built
+<strong>Packwerk</strong>, a static analysis tool, released as open
+source in 2020. Each component declares the packages it depends on, and
+Packwerk checks constant references in Ruby code against that dependency
+graph. It runs in CI and rejects changes that add undeclared
+dependencies. Existing violations are recorded in a “todo” list so the
+team can work them down over time instead of fixing everything at once.
+At the time of the 2020 post, Packwerk ran on about a third of the
+components.</li>
+<li><strong>Use stronger language tooling.</strong> Shopify adopted
+Sorbet, a type checker for Ruby, partly to make component interfaces
+explicit.</li>
+<li><strong>Extract services only for specific reasons.</strong> The
+post names two examples: storefront rendering, which is read-only and
+needs very high throughput, and credit card vaulting, which handles
+sensitive data and benefits from strict isolation.</li>
+</ul>
+<p>Shopify also invested in people and process: an architecture guild of
+around 400 members was part of spreading the practices, because, as the
+post put it, much of the problem was a people problem.</p>
+<h3 id="the-retrospective">The retrospective</h3>
+<p>In February 2024, Shopify engineers Gannon McGibbon and Chris
+Salzberg published “A Packwerk Retrospective”, and it’s unusually
+candid. Some things worked: isolating the base “Platform Essentials”
+package to <strong>zero violations and zero dependencies</strong> on the
+rest of the code, and then using CI to stop new dependencies being
+added, gave real value. Packwerk was good at “holding the line.”</p>
+<p>Other things didn’t:</p>
+<ul>
+<li><strong>Privacy checks</strong> (marking code as public or private
+to a package) fought against Rails conventions and were removed in
+Packwerk 3.0. The authors wrote that they had turned Packwerk into
+something it was never intended to be, an API design tool, when its
+purpose was to define and enforce a dependency graph.</li>
+<li><strong>Static analysis has blind spots.</strong> Packwerk can’t see
+dynamically loaded constants, routes or initializers, so a “clean”
+dependency graph didn’t always match how the code actually ran.
+Isolating a package so it could boot on its own took many months and
+surfaced problems the tool hadn’t detected.</li>
+<li><strong>Todo files grew very large.</strong> Recording violations
+instead of fixing them made adoption easy but let the list keep growing
+as features were added.</li>
+<li><strong>Domain-based packages didn’t always match how the code
+runs.</strong> Grouping code by business domain didn’t necessarily
+produce layers that could load and run independently.</li>
+</ul>
+<p>The lessons the authors drew: Packwerk is “a sharp knife” that must
+be used with care, and <strong>running code, more than any metric, is
+the best indicator of real progress</strong>. The team even discussed
+removing Packwerk from the monolith. The broader point stands:
+modularity is hard work whether or not you split into services, and
+tooling that measures boundaries isn’t the same as having them.</p>
+<h2 id="segment-from-140-services-back-to-one">3. Segment: from 140+
+services back to one</h2>
+<p>Segment (now part of Twilio) collects customer event data and
+forwards it to hundreds of analytics and marketing tools
+(“destinations”). In July 2018, Alexandra Noonan’s post “Goodbye
+Microservices: From 100s of problem children to 1 superstar” described
+why they reversed course.</p>
+<h3 id="how-they-got-there">How they got there</h3>
+<p>Originally, events for all destinations went through a single queue.
+When one destination was slow or failing, retries for it blocked
+delivery to all the others: <strong>head-of-line blocking</strong>. The
+fix was to give each destination its own queue and its own service. This
+solved the isolation problem and, at the start, seemed to give each
+destination a clean, independent codebase.</p>
+<h3 id="what-went-wrong">What went wrong</h3>
+<p>As the number of destinations grew to well over 100, so did the
+services, reaching more than 140 at peak, each with its own repository,
+queue and deployment. The post describes several problems:</p>
+<ul>
+<li><strong>Shared libraries diverged.</strong> Destinations used common
+code for things like event transformation. Updating a shared library
+meant testing and deploying every service that used it, so teams didn’t,
+and different services ended up on different versions. The “shared” code
+was no longer shared in practice.</li>
+<li><strong>Autoscaling was hard.</strong> Each service had a different
+load pattern and resource profile, so tuning autoscaling for each was,
+in the post’s words, more art than science. Low-traffic services were
+especially awkward.</li>
+<li><strong>Operational load grew linearly.</strong> The post describes
+three full-time engineers spending most of their time keeping the system
+running, and on-call pages for low-volume destinations.</li>
+<li><strong>Tests were slow and flaky.</strong> Destination tests made
+real HTTP calls to partner APIs, so they failed when those APIs did, and
+a full run could take a very long time.</li>
+</ul>
+<h3 id="what-they-built">What they built</h3>
+<p>Segment consolidated:</p>
+<ul>
+<li><strong>One service</strong> containing the code for all
+destinations, in a <strong>monorepo</strong> with a single version of
+each dependency (around 120 dependencies were unified).</li>
+<li><strong>Centrifuge</strong>, a new delivery system that replaced the
+per-destination queues and handled isolation and retries for all
+destinations in one place. This kept the protection against head-of-line
+blocking that had motivated the split.</li>
+<li><strong>Traffic Recorder</strong>, which recorded real HTTP traffic
+from tests once and replayed it afterwards, so the full test suite for
+all destinations ran in milliseconds instead of potentially an
+hour.</li>
+</ul>
+<p>The results reported: shared library improvements increased (from 32
+to 46 in a year), one engineer could deploy in minutes, and a large
+shared worker pool absorbed traffic spikes, so low-volume destinations
+stopped paging people.</p>
+<h3 id="the-trade-offs-they-accepted">The trade-offs they accepted</h3>
+<p>The post is explicit about what they lost. <strong>Fault isolation is
+harder</strong>: a bug that crashes one destination’s code can crash the
+whole service, which runs thousands of processes. <strong>In-memory
+caching is less effective</strong> when spread across that many
+processes. <strong>Upgrading a shared dependency</strong> may require
+updating many destinations at once. Segment judged the simplicity worth
+these costs.</p>
+<p>The important detail is that Segment didn’t go back to the
+<em>original</em> design. The original problem, head-of-line blocking,
+was real, and they solved it with Centrifuge rather than with service
+boundaries. They had used <strong>deployment boundaries to solve a
+queueing problem</strong>, and once the queueing problem was solved
+properly, the deployment boundaries were mostly overhead.</p>
+<h2
+id="prime-video-when-serverless-orchestration-became-the-bottleneck">4.
+Prime Video: when serverless orchestration became the bottleneck</h2>
+<p>In March 2023, Marcin Kolny of Prime Video’s Video Quality Analysis
+team published “Scaling up the Prime Video audio/video monitoring
+service and reducing costs by 90%.” The system inspects live video
+streams for quality defects (frozen frames, audio problems, block
+corruption).</p>
+<h3 id="the-original-design">The original design</h3>
+<p>The first version was built from serverless components: <strong>AWS
+Step Functions</strong> orchestrated a set of <strong>Lambda</strong>
+functions. One component split the stream into video frames and audio
+buffers, which were written to <strong>Amazon S3</strong>; separate
+detector functions read them back from S3 to analyze them; results went
+out through SNS. It was quick to build and each part could scale
+independently.</p>
+<h3 id="what-went-wrong-1">What went wrong</h3>
+<p>According to InfoQ’s report of the post, the design turned out to
+support only around <strong>5% of the expected load</strong>. Two costs
+dominated:</p>
+<ul>
+<li><strong>Orchestration.</strong> Step Functions charges per state
+transition, and the workflow needed several transitions <strong>for
+every second</strong> of each stream analyzed. The team also hit account
+limits on state transitions.</li>
+<li><strong>Intermediate storage.</strong> Writing frames to S3 and
+reading them back for each detector meant a very large number of S3
+requests, which were expensive and slow compared with passing data in
+memory.</li>
+</ul>
+<h3 id="what-they-changed">What they changed</h3>
+<p>The team “packed all of the components into a single process.” Frames
+moved between the stages in memory rather than through S3, and the
+orchestration happened inside the process instead of through a managed
+workflow service. The service runs on Amazon ECS on EC2 instances. To
+scale beyond one machine, they run multiple copies, each handling a
+subset of the detectors, across ECS tasks. The reported result was a
+<strong>90% reduction in infrastructure cost</strong> along with the
+ability to handle the full load.</p>
+<h3 id="what-it-does-and-doesnt-show">What it does and doesn’t show</h3>
+<p>The post went viral as “Amazon abandons microservices,” which
+overstates it. It’s one team’s monitoring tool, not Prime Video’s
+architecture. The original design wasn’t really microservices in the
+team-ownership sense either; it was a <strong>fine-grained serverless
+pipeline</strong> owned by a single team. The lesson is narrower and
+more useful: <strong>a high-volume data pipeline where each stage passes
+large amounts of data to the next is a poor fit for orchestration and
+storage services that charge per transition and per request.</strong>
+Passing data in memory is orders of magnitude cheaper than passing it
+through a network service. Several prominent cloud architects pointed
+out afterwards that the team had done exactly what good architecture
+asks: build quickly with managed services, measure, and refactor when
+the cost and scaling characteristics became clear.</p>
+<h2 id="what-the-three-cases-have-in-common">5. What the three cases
+have in common</h2>
+<p>Read together, the cases point to a few principles:</p>
+<ol type="1">
+<li><strong>Boundaries in code and boundaries in deployment are
+different things.</strong> Shopify needed the first and not the second.
+Segment had the second without needing it. Prime Video had split a
+single team’s pipeline into many deployed pieces with no organizational
+reason to.</li>
+<li><strong>Distribution has a per-unit cost</strong> in operations,
+network calls, data movement and pricing models. It grows with the
+number of units, and it’s paid whether or not the split brings
+benefits.</li>
+<li><strong>Splitting was often a proxy for solving a different
+problem.</strong> Segment split to get isolation between destinations; a
+better queueing design gave isolation without the split. Shopify’s
+problem was entanglement, which more services wouldn’t have fixed.</li>
+<li><strong>The right granularity changes.</strong> All three teams made
+reasonable choices at the time and revisited them when the scale, team
+size or costs changed. That’s healthy, not a failure.</li>
+<li><strong>Measure and be honest about what you see.</strong> Prime
+Video found the problem through load testing and cost analysis;
+Shopify’s retrospective admitted the limits of its own tool.</li>
+</ol>
+<h2 id="building-a-modular-monolith">6. Building a modular monolith</h2>
+<p>If you want the boundaries without the distribution costs, the
+techniques are well understood:</p>
+<ul>
+<li><strong>Organize by domain, not by layer.</strong> Top-level folders
+like <code>billing/</code>, <code>catalog/</code> and
+<code>shipping/</code>, each with its own models, logic and tests,
+rather than <code>controllers/</code>, <code>models/</code> and
+<code>services/</code> across everything.</li>
+<li><strong>Give each module a public interface</strong> and keep the
+rest private: Java modules or package-private classes, Go
+<code>internal/</code> packages, separate assemblies in .NET, separate
+crates in Rust, or packages enforced by a tool in dynamic languages
+(Packwerk for Ruby, import-linter for Python, dependency-cruiser or
+ESLint boundary rules for JavaScript, ArchUnit for Java).</li>
+<li><strong>Enforce dependency rules in CI</strong>, not just in
+diagrams. Make the allowed dependency graph explicit and acyclic.</li>
+<li><strong>Separate data by module</strong>, even in one database:
+separate schemas or table prefixes, with each module accessing only its
+own tables and going through other modules’ interfaces for anything
+else. Shared tables are the hardest coupling to undo later.</li>
+<li><strong>Communicate through in-process events</strong> for
+cross-module side effects, which makes later extraction into services
+(with a real message broker) much easier.</li>
+<li><strong>Make ownership explicit</strong>, for example with
+CODEOWNERS files per module, so each module has a team.</li>
+</ul>
+<p>A well-built modular monolith gives you most of the design benefits
+of microservices, keeps transactions and refactoring simple, and leaves
+you with clean seams if you later need to extract a service.</p>
+<h2 id="when-to-extract-a-service">7. When to extract a service</h2>
+<p>Good reasons to make something its own deployable service:</p>
+<ul>
+<li><strong>Very different scaling or resource needs</strong>, like
+Shopify’s storefront rendering or a GPU-based model.</li>
+<li><strong>Isolation for security or compliance</strong>, like
+Shopify’s card vault, where you want a small, tightly audited component
+with its own access controls.</li>
+<li><strong>Fault isolation</strong> for a component that’s risky or
+unstable and shouldn’t take down the core.</li>
+<li><strong>A genuinely independent team</strong> with its own roadmap,
+release cycle and on-call, where coordinating deploys with the monolith
+is a real bottleneck.</li>
+<li><strong>Different availability or latency requirements</strong> from
+the rest of the system.</li>
+</ul>
+<p>Weak reasons: “microservices are best practice,” a desire to use a
+new language, or the hope that splitting will clean up tangled code.
+Tangled code split across the network is still tangled, and now harder
+to fix.</p>
+<h3 id="migrating-in-either-direction">Migrating in either
+direction</h3>
+<p>Extracting services from a monolith usually follows the
+<strong>strangler fig</strong> pattern: put a routing layer in front,
+build the new service alongside, move one capability at a time, and
+retire the old code once traffic has moved. Extract a module that
+already has clean boundaries first. Data is the hardest part; the live
+migration patterns from the Stripe DocDB reading apply.</p>
+<p>Consolidating services, as Segment did, follows the same idea in
+reverse: put the code into one repository, unify dependencies, run the
+merged service in parallel with the old ones and shift traffic
+gradually. Keep whatever isolation mechanisms you still need (Segment’s
+Centrifuge) instead of assuming one process solves everything.</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>Microservices buy <strong>independent deployment, scaling, fault
+isolation and team ownership</strong>; they cost <strong>network calls,
+distributed data, operations, testing and harder refactoring</strong>
+(Fowler’s “microservice premium”).</li>
+<li><strong>Conway’s law</strong>: service boundaries should follow team
+boundaries; many services per small team rarely pays off.</li>
+<li>Avoid the <strong>distributed monolith</strong>: services that
+change, deploy and fail together.</li>
+<li><strong>Shopify</strong> (2.8M+ lines, 37 components) chose a
+<strong>modular monolith</strong> with <strong>Packwerk</strong> to
+enforce dependencies, extracting services only for specific needs. Its
+<strong>2024 retrospective</strong> found the tool useful for holding
+the line, but privacy checks were dropped, static analysis missed
+runtime dependencies, and <strong>running code is the real measure of
+progress</strong>.</li>
+<li><strong>Segment</strong> split into <strong>140+</strong>
+destination services to avoid head-of-line blocking, then merged back
+into <strong>one service and a monorepo</strong> with
+<strong>Centrifuge</strong> for isolation and <strong>Traffic
+Recorder</strong> for fast tests, accepting weaker fault isolation.</li>
+<li><strong>Prime Video</strong>’s monitoring tool moved from
+<strong>Step Functions + Lambda + S3</strong> (only about
+<strong>5%</strong> of target load) to a <strong>single process on
+ECS/EC2</strong>, cutting cost by <strong>90%</strong>. The lesson is
+about per-transition and per-request costs for data-heavy pipelines, not
+about microservices in general.</li>
+<li><strong>Code boundaries and deployment boundaries are separate
+decisions.</strong> Get the boundaries right inside one deployable
+first, enforce them in CI, separate data by module, and extract a
+service when there’s a concrete scaling, security, isolation or team
+reason.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Which services in your system would you merge if you could, and
+which part of your monolith (if you have one) would you extract? What’s
+the concrete reason in each case?</li>
+<li>Does your system have any distributed monolith symptoms: shared
+databases, ordered multi-service deploys, synchronous call chains?</li>
+<li>Segment solved head-of-line blocking first with separate services
+and later with a better delivery system. What other problems do teams
+solve with service boundaries that have a better solution?</li>
+<li>How would you enforce module boundaries in your main language, and
+how would you handle existing violations?</li>
+<li>Prime Video’s pipeline was expensive because of per-transition and
+per-request pricing. Where in your system could a pricing model turn a
+reasonable design into an expensive one?</li>
+<li>Shopify’s retrospective says running code is a better indicator of
+progress than metrics. What would “running code” mean as a measure of
+modularity in your codebase?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Philip Müller, <a
+href="https://shopify.engineering/shopify-monolith">“Under
+Deconstruction: The State of Shopify’s Monolith”</a>, Shopify
+Engineering, September 2020</li>
+<li>Kirsten Westeinde, <a
+href="https://shopify.engineering/deconstructing-monolith-designing-software-maximizes-developer-productivity">“Deconstructing
+the Monolith: Designing Software that Maximizes Developer
+Productivity”</a>, Shopify Engineering, 2019</li>
+<li>Gannon McGibbon and Chris Salzberg, <a
+href="https://shopify.engineering/a-packwerk-retrospective">“A Packwerk
+Retrospective”</a>, February 2024 (originally on Rails at Scale)</li>
+<li>Shopify Engineering, <a
+href="https://shopify.engineering/enforcing-modularity-rails-apps-packwerk">“Enforcing
+Modularity in Rails Apps with Packwerk”</a></li>
+<li>Alexandra Noonan, <a
+href="https://segment.com/blog/goodbye-microservices">“Goodbye
+Microservices: From 100s of problem children to 1 superstar”</a>,
+Segment, July 2018</li>
+<li>Rafał Gancarz, <a
+href="https://www.infoq.com/news/2023/05/prime-ec2-ecs-saves-costs">“Prime
+Video Switched from Serverless to EC2 and ECS to Save Costs”</a>, InfoQ,
+May 2023, reporting Marcin Kolny’s Prime Video Tech post (March
+2023)</li>
+<li>Martin Fowler, “MonolithFirst” (2015) and “Microservice Premium”
+(2015); James Lewis and Martin Fowler, “Microservices” (2014)</li>
+<li>Melvin Conway, “How Do Committees Invent?”, Datamation, 1968</li>
+<li>Sam Newman, <em>Monolith to Microservices</em> (O’Reilly, 2019), on
+the strangler fig pattern and data migration</li>
+</ul>
+<p><em>Note on verification: Shopify’s codebase size, 37 components,
+dependency findings, Packwerk usage and service extraction examples; the
+Packwerk retrospective’s findings and quotes; and the InfoQ summary of
+Prime Video’s change (5% of load, single process, ECS/EC2, 90% cost
+reduction) were read from the linked pages today. For Segment, the first
+part of the post was read directly and the remaining figures (140+
+services, ~120 dependencies, 32 to 46 library improvements, test-suite
+speed, three engineers on maintenance) came from a summary of the rest
+of the page, so treat the exact numbers with some care. The original
+Prime Video post’s March 2023 date, Fowler’s articles, Conway’s paper,
+Newman’s book and the commentary from cloud architects come from memory
+and weren’t re-fetched.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/case-study.html">Case Study</a><a class="chip" href="/topics/infrastructure.html">Infrastructure</a></div>
+          <div class="daynav"><a href="/reading/time-series-databases.html"><div class="kicker">← Older · Dec 3</div><div class="t">Time-series databases: how metrics storage handles millions of points per second</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
