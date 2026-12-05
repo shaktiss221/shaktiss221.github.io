@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How search engines work: inverted indexes, BM25 and Lucene under Elasticsearch · The Daily Commit</title>
+  <meta name="description" content="What happens between typing a query into a search box and getting ranked results. Covers why databases struggle with text search, the inverted index and postings lists, text analysis (tokenizing, normalizing, stemming, synonyms), relevance scoring from TF-IDF to BM25 and its k1 and b parameters, query execution and top-k with WAND/block-max skipping, Lucene&#x27;s immutable segments, near-real-time refresh, merges and deletes, how Elasticsearch and OpenSearch distribute indexes into shards and replicas, shard sizing, keeping search in sync with a primary database, Postgres full-text search, and when to use each.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>How search engines work: inverted indexes, BM25 and Lucene under Elasticsearch</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>17 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#the-inverted-index">The inverted index</a><a href="#analysis-turning-text-into-terms">Analysis: turning text into
+terms</a><a href="#relevance-from-tf-idf-to-bm25">Relevance: from TF-IDF to
+BM25</a><a href="#running-a-query-fast-top-k-and-skipping">Running a query
+fast: top-k and skipping</a><a href="#inside-lucene-immutable-segments">Inside Lucene: immutable
+segments</a><a href="#distributing-search-elasticsearch-and-opensearch">Distributing search: Elasticsearch and OpenSearch</a><a href="#keeping-search-in-sync-with-your-database">Keeping search in
+sync with your database</a><a href="#postgres-full-text-search-and-when-its-enough">Postgres
+full-text search, and when it’s enough</a><a href="#making-search-good-in-practice">Making search good in
+practice</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 17 min left</div>
+      </nav>
+      <article class="article" data-slug="search-engines-lucene" data-minutes="17">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/databases.html">Databases</a> · December 5, 2026 · 17 min</div>
+        <h1>How search engines work: inverted indexes, BM25 and Lucene under Elasticsearch</h1>
+        <p class="dek">What happens between typing a query into a search box and getting ranked results. Covers why databases struggle with text search, the inverted index and postings lists, text analysis (tokenizing, normalizing, stemming, synonyms), relevance scoring from TF-IDF to BM25 and its k1 and b parameters, query execution and top-k with WAND/block-max skipping, Lucene&#x27;s immutable segments, near-real-time refresh, merges and deletes, how Elasticsearch and OpenSearch distribute indexes into shards and replicas, shard sizing, keeping search in sync with a primary database, Postgres full-text search, and when to use each.</p>
+<p>Search looks easy until you try to build it. A user types “running
+shoes” and expects documents containing “Running Shoe”, “shoes for
+runners” and maybe “trainers”, ranked so that the most relevant come
+first, out of millions of products, in under 100 milliseconds. A
+relational database with <code>WHERE title LIKE '%running%'</code> can’t
+do this well: the leading wildcard prevents any B-tree index from being
+used, so it scans every row; it matches “running” but not “run” or
+“Running”; and it has no notion of which match is <em>better</em>.
+Search engines solve these problems with a different data structure, the
+<strong>inverted index</strong>, a text-processing pipeline called
+<strong>analysis</strong>, and a statistical <strong>relevance
+model</strong>, most commonly BM25. Nearly every mainstream search
+engine (Elasticsearch, OpenSearch, Solr) is built on the same Java
+library, <strong>Apache Lucene</strong>, whose design choices (immutable
+segments, periodic refresh, background merges) explain much of how these
+systems behave in production. This piece walks through each layer, then
+covers distribution, keeping search in sync with your database, and when
+Postgres’s built-in full-text search is enough.</p>
+<h2 id="the-inverted-index">1. The inverted index</h2>
+<p>A normal (“forward”) index maps a document to its contents. An
+<strong>inverted index</strong> maps each <strong>term</strong> to the
+list of documents that contain it, the same idea as the index at the
+back of a book.</p>
+<p>It has two parts:</p>
+<ul>
+<li>A <strong>term dictionary</strong>: every distinct term in a field,
+sorted, so it can be searched quickly. Lucene stores it in a compact
+structure based on a <strong>finite state transducer (FST)</strong>,
+which shares prefixes and suffixes between terms and usually fits in
+memory.</li>
+<li><strong>Postings lists</strong>: for each term, the sorted list of
+document IDs containing it, often with extra data: <strong>term
+frequency</strong> (how often the term appears in that document),
+<strong>positions</strong> (where it appears, needed for phrase queries
+like <code>"running shoes"</code>), and sometimes character offsets for
+highlighting.</li>
+</ul>
+<p>Because postings lists are sorted integers, they compress well.
+Lucene stores differences between consecutive IDs (delta encoding)
+packed into blocks with a small number of bits per value, similar in
+spirit to the time-series compression covered in the previous reading on
+TSDBs.</p>
+<p>Answering a query becomes list operations:</p>
+<ul>
+<li><code>run AND shoe</code> → <strong>intersect</strong> the two
+postings lists.</li>
+<li><code>run OR jog</code> → <strong>union</strong> them.</li>
+<li><code>shoe NOT trail</code> → subtract one from the other.</li>
+<li><code>"running shoes"</code> → intersect, then check that the
+positions are adjacent.</li>
+</ul>
+<p>The cost of a query depends on the lengths of the postings lists for
+its terms, not on the size of the whole collection. That’s the core
+reason search engines are fast.</p>
+<figure class="diagram"><svg viewBox="0 0 760 360" role="img" aria-label="Three documents are analyzed into terms; the inverted index maps each term to a postings list of document IDs; a query intersects postings lists and scores matches with BM25" font-size="13"><defs><marker id="ii1205" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs><text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">The inverted index: from documents to postings lists</text><text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Text is analyzed into terms once at index time. A query then only reads the postings lists for its own terms.</text><rect x="24" y="70" width="230" height="170" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect><text x="139" y="92" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Documents</text><text x="36" y="118" font-size="11" fill="var(--cds-text-secondary)">1: "Fast Running Shoes"</text><text x="36" y="140" font-size="11" fill="var(--cds-text-secondary)">2: "Shoes for running fast"</text><text x="36" y="162" font-size="11" fill="var(--cds-text-secondary)">3: "Trail shoe review"</text><text x="36" y="196" font-size="11" fill="var(--cds-text-primary)">Analyzer: tokenize, lowercase,</text><text x="36" y="212" font-size="11" fill="var(--cds-text-primary)">drop stopwords, stem</text><text x="36" y="228" font-size="11" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">"Running" → run</text><line x1="256" y1="155" x2="300" y2="155" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#ii1205)"></line><rect x="302" y="70" width="230" height="170" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect><text x="417" y="92" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Term dictionary → postings</text><text x="318" y="118" font-size="11" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">fast   → [1, 2]</text><text x="318" y="140" font-size="11" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">review → [3]</text><text x="318" y="162" font-size="11" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">run    → [1, 2]</text><text x="318" y="184" font-size="11" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">shoe   → [1, 2, 3]</text><text x="318" y="206" font-size="11" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">trail  → [3]</text><text x="318" y="228" font-size="11" fill="var(--cds-text-secondary)">sorted IDs, plus freqs and positions</text><line x1="534" y1="155" x2="578" y2="155" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#ii1205)"></line><rect x="580" y="70" width="156" height="170" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect><text x="658" y="92" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Query</text><text x="592" y="118" font-size="11" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">"running shoes"</text><text x="592" y="140" font-size="11" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">→ run AND shoe</text><text x="592" y="162" font-size="11" fill="var(--cds-text-secondary)">intersect lists:</text><text x="592" y="184" font-size="11" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">[1, 2]</text><text x="592" y="206" font-size="11" fill="var(--cds-text-secondary)">score each with</text><text x="592" y="228" font-size="11" fill="var(--cds-text-secondary)">BM25, keep top k</text><rect x="24" y="262" width="712" height="48" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect><text x="380" y="282" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">The query must be analyzed the same way as the documents: "Running" and "shoes" become run and shoe,</text><text x="380" y="300" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">or nothing matches. Mismatched analyzers are the most common cause of "why doesn't this find it?"</text><text x="24" y="336" font-size="11.5" fill="var(--cds-text-secondary)">Rare terms (trail) have short lists and high IDF; common terms (shoe) have long lists and contribute less to the score.</text></svg></figure>
+<h2 id="analysis-turning-text-into-terms">2. Analysis: turning text into
+terms</h2>
+<p>Before text goes into the index, an <strong>analyzer</strong>
+converts it into terms. The same analysis (or a compatible one) must be
+applied to queries, otherwise the query’s terms won’t match the indexed
+ones. An analyzer has three stages:</p>
+<ol type="1">
+<li><strong>Character filters</strong> clean the raw text: stripping
+HTML tags, mapping characters (<code>&amp;</code> → <code>and</code>),
+normalizing Unicode.</li>
+<li>A <strong>tokenizer</strong> splits text into tokens. The standard
+tokenizer follows Unicode word-boundary rules; others split on
+whitespace, on punctuation, or into character <strong>n-grams</strong>.
+Languages written without spaces between words, such as Chinese,
+Japanese and Thai, need dictionary- or model-based tokenizers.</li>
+<li><strong>Token filters</strong> transform the tokens:
+<ul>
+<li><strong>lowercasing</strong> and <strong>ASCII folding</strong>
+(<code>café</code> → <code>cafe</code>);</li>
+<li><strong>stopword</strong> removal (<code>the</code>, <code>a</code>,
+<code>of</code>), now often skipped because BM25 already gives common
+words little weight, and stopwords matter in phrases like “to be or not
+to be”;</li>
+<li><strong>stemming</strong> (<code>running</code>, <code>runs</code> →
+<code>run</code>) with algorithmic stemmers like Porter or Snowball, or
+<strong>lemmatization</strong> with dictionaries, which handles
+irregular forms (<code>ran</code> → <code>run</code>);</li>
+<li><strong>synonyms</strong> (<code>sneakers</code> ↔︎
+<code>trainers</code> ↔︎ <code>running shoes</code>), either at index
+time or query time;</li>
+<li><strong>n-gram</strong> or <strong>edge n-gram</strong> filters for
+partial matching and autocomplete (<code>sho</code>, <code>shoe</code>,
+<code>shoes</code>).</li>
+</ul></li>
+</ol>
+<p>Analysis decisions are among the most important in a search system,
+and they’re trade-offs. Aggressive stemming improves recall
+(<code>university</code> and <code>universe</code> may both become
+<code>univers</code> with some stemmers) at the cost of precision.
+N-grams make partial matches work but greatly increase index size.
+Index-time synonyms are fast to query but require reindexing to change;
+query-time synonyms are flexible but slower and interact awkwardly with
+phrase queries.</p>
+<p>Because different needs conflict, it’s common to index the same field
+several ways: a <code>title</code> field analyzed with stemming for
+full-text matching, a <code>title.exact</code> sub-field with minimal
+analysis for exact matches and boosting, and a
+<code>title.autocomplete</code> field with edge n-grams. In
+Elasticsearch these are <strong>multi-fields</strong>. Fields that
+shouldn’t be analyzed at all (IDs, tags, status codes) use the
+<strong>keyword</strong> type and are matched exactly.</p>
+<h2 id="relevance-from-tf-idf-to-bm25">3. Relevance: from TF-IDF to
+BM25</h2>
+<p>Finding matching documents is only half the job; ranking them is what
+users notice. Classic information retrieval uses three intuitions:</p>
+<ul>
+<li><strong>Term frequency (TF):</strong> a document that mentions
+“shoe” five times is probably more about shoes than one that mentions it
+once.</li>
+<li><strong>Inverse document frequency (IDF):</strong> a term that
+appears in few documents (“trail”) is more informative than one that
+appears in almost all of them (“shoe” in a shoe store). IDF is roughly
+<code>log(N / df)</code>, where N is the number of documents and df the
+number containing the term.</li>
+<li><strong>Length normalization:</strong> a match in a five-word title
+means more than a match in a 5,000-word article.</li>
+</ul>
+<p><strong>TF-IDF</strong> combines the first two by multiplying them,
+and Lucene’s original scoring was a TF-IDF model. Its weakness is that
+term frequency grows without limit: a document that repeats “shoe” 100
+times scores far higher than one that mentions it 5 times, which rewards
+keyword stuffing.</p>
+<p><strong>BM25</strong> (from the Okapi information retrieval system
+developed by Stephen Robertson, Karen Spärck Jones and colleagues in the
+1990s) fixes this. For each query term, it computes roughly:</p>
+<pre class="text"><code>score = IDF × (tf × (k1 + 1)) / (tf + k1 × (1 − b + b × docLength / avgDocLength))</code></pre>
+<p>Two parameters control it:</p>
+<ul>
+<li><strong>k1</strong> controls <strong>term frequency
+saturation</strong>. Each additional occurrence of a term adds less than
+the previous one, and the score approaches a ceiling. Lower k1 saturates
+faster.</li>
+<li><strong>b</strong> controls <strong>length normalization</strong>,
+from 0 (ignore document length) to 1 (fully normalize by length).</li>
+</ul>
+<p>BM25 is the default similarity in Elasticsearch, OpenSearch and Solr
+(it replaced TF-IDF as Lucene’s default around Lucene 6, Elasticsearch
+5.0), with defaults <strong>k1 = 1.2</strong> and <strong>b =
+0.75</strong>. Elastic’s own guidance is that these defaults work well
+for most collections and that you should usually try other things first:
+field boosts, phrase matching, synonyms, fuzziness, better analysis. If
+you do tune them, evaluate changes against a set of real queries with
+judged results (Elasticsearch has a Rank Evaluation API for this), and
+change one thing at a time. Their guidance suggests, for example, a
+larger k1 for long, varied documents like books, and a lower b for long
+but focused documents like patents or specifications.</p>
+<h3 id="beyond-bm25">Beyond BM25</h3>
+<p>Real search systems rarely rank on text relevance alone:</p>
+<ul>
+<li><strong>Field boosts:</strong> a match in the title counts more than
+one in the body.</li>
+<li><strong>Business signals:</strong> popularity, recency, ratings,
+stock availability, margin, combined with text scores via function
+scoring.</li>
+<li><strong>Learning to rank (LTR):</strong> a model trained on clicks
+or human judgments re-ranks the top few hundred results using many
+features, including BM25 scores. Lucene-based engines support this
+through plugins and rescoring.</li>
+<li><strong>Semantic and hybrid search:</strong> dense vector embeddings
+capture meaning (“cheap” ≈ “affordable”) that keyword matching misses,
+while BM25 handles exact terms, names and codes that embeddings blur.
+Combining the two, for example with reciprocal rank fusion, often beats
+either alone. The vector search reading covers the ANN indexes
+involved.</li>
+</ul>
+<h2 id="running-a-query-fast-top-k-and-skipping">4. Running a query
+fast: top-k and skipping</h2>
+<p>Most searches only need the top 10 or 20 results, but a query like
+<code>shoe OR running OR sale</code> might match millions of documents.
+Scoring all of them would be slow.</p>
+<p>Modern engines avoid this with <strong>dynamic pruning</strong>. The
+key idea, from the <strong>WAND</strong> (“weak AND”) algorithm and its
+refinement <strong>block-max WAND</strong>, is to store, for each block
+of a postings list, the maximum score any document in that block could
+get. While collecting the top k, the engine tracks the current k-th best
+score. If the best possible score from the remaining terms for a range
+of documents can’t beat it, the engine skips that range entirely without
+decoding or scoring it. Lucene added block-max WAND in version 8 (2019),
+and Elasticsearch exposed it by making exact total hit counts optional:
+by default, it counts hits accurately only up to 10,000
+(<code>track_total_hits</code>), which lets it skip work beyond that.
+This is why search results often say “10,000+ results” rather than an
+exact number.</p>
+<p>Other features rely on different structures:</p>
+<ul>
+<li><strong>Filters</strong> (<code>status = active</code>,
+<code>price &lt; 100</code>) don’t affect scoring and can be cached as
+bitsets, so they’re cheap to reuse across queries.</li>
+<li><strong>Numeric and geo ranges</strong> use a <strong>BKD
+tree</strong> (a block k-d tree), not the inverted index.</li>
+<li><strong>Sorting and aggregations</strong> (facets like “count by
+brand”) need the opposite of an inverted index: for each document, the
+value of a field. Lucene stores this column-oriented as <strong>doc
+values</strong>, which is what makes Elasticsearch usable as an
+analytics engine.</li>
+<li><strong>Fuzzy queries</strong> (<code>shose</code> →
+<code>shoes</code>) walk the term dictionary with a <strong>Levenshtein
+automaton</strong> to find terms within an edit distance, without
+comparing against every term.</li>
+</ul>
+<h2 id="inside-lucene-immutable-segments">5. Inside Lucene: immutable
+segments</h2>
+<p>Lucene’s storage design explains much of the operational behavior of
+Elasticsearch and OpenSearch.</p>
+<p>A Lucene index is a set of <strong>segments</strong>. Each segment is
+a complete, self-contained mini-index (term dictionary, postings, doc
+values, stored fields) over a subset of the documents, and
+<strong>segments are immutable</strong> once written. Immutability has
+big advantages: no locking for readers, segments can be cached
+aggressively by the operating system, and compression can be applied
+once. The obvious question is how you add, update and delete
+documents.</p>
+<ul>
+<li><strong>Adding:</strong> new documents are buffered in memory.
+Periodically the buffer is written out as a <strong>new
+segment</strong>.</li>
+<li><strong>Deleting:</strong> a segment can’t be changed, so deletions
+are recorded in a separate per-segment <strong>live documents
+bitset</strong>. Deleted documents stay in the segment, still taking
+space, and are filtered out at query time.</li>
+<li><strong>Updating:</strong> an update is a delete of the old version
+plus an add of the new one. There’s no in-place update in Lucene, even
+for one field, which is why frequent updates to large documents are
+expensive.</li>
+<li><strong>Merging:</strong> in the background, Lucene
+<strong>merges</strong> smaller segments into larger ones, physically
+dropping deleted documents. Merge policies (such as the tiered merge
+policy) decide which segments to combine, balancing write cost against
+the number of segments a search has to visit.</li>
+</ul>
+<p>If this sounds like an LSM tree (covered in an earlier reading), it
+is the same idea: buffer writes in memory, flush immutable sorted files,
+merge them in the background.</p>
+<h3 id="near-real-time-search">Near-real-time search</h3>
+<p>Writing a segment and making it durable with <code>fsync</code> is
+expensive. Lucene separates the two:</p>
+<ul>
+<li>A <strong>refresh</strong> writes the in-memory buffer to a new
+segment in the operating system’s file cache and opens it for searching,
+<strong>without</strong> an <code>fsync</code>. This is cheap, and it’s
+what makes new documents visible.</li>
+<li>A <strong>commit</strong> (Elasticsearch calls it a
+<strong>flush</strong>) <code>fsync</code>s segments to disk and writes
+a commit point. This is expensive and happens less often.</li>
+</ul>
+<p>By default, Elasticsearch refreshes every <strong>1 second</strong>,
+so documents become searchable within about a second of being indexed:
+search is <strong>near real-time</strong>, not real-time. To avoid
+wasting work, it only refreshes indices that have received a search
+request in the last <strong>30 seconds</strong> (“search idle”). You can
+force visibility for a specific write with
+<code>?refresh=wait_for</code>, or slow refreshes down
+(<code>refresh_interval: 30s</code> or <code>-1</code>) during bulk
+loads to make indexing much faster.</p>
+<p>What about durability between commits? Elasticsearch writes every
+operation to a <strong>translog</strong> (a write-ahead log) before
+acknowledging it, and by default fsyncs it on each request, so
+acknowledged writes survive a crash even if they haven’t been committed
+into segments yet. On restart, the translog is replayed.</p>
+<p>The practical consequences:</p>
+<ul>
+<li><strong>Read-your-writes isn’t automatic.</strong> An application
+that indexes a document and immediately searches for it may not find it.
+Fetching by ID (<code>GET /index/_doc/id</code>) is real-time, because
+it can read the translog, but searching isn’t.</li>
+<li><strong>Update-heavy workloads</strong> create many deleted
+documents and lots of merge work.</li>
+<li><strong>Many tiny segments</strong> (from very frequent refreshes)
+slow searches; merges eventually fix it, at a cost.</li>
+</ul>
+<h2 id="distributing-search-elasticsearch-and-opensearch">6.
+Distributing search: Elasticsearch and OpenSearch</h2>
+<p>Elasticsearch (and OpenSearch, its 2021 fork) wraps Lucene in a
+distributed system.</p>
+<ul>
+<li>An <strong>index</strong> is split into <strong>primary
+shards</strong>. Each shard is a full Lucene index. Documents are routed
+to shards by hashing their ID (or a custom routing key) modulo the
+number of primary shards.</li>
+<li>Each primary has zero or more <strong>replica shards</strong> on
+other nodes, which provide redundancy and extra search capacity.</li>
+<li>A <strong>search</strong> is <strong>scatter-gather</strong>: the
+coordinating node sends the query to one copy of every shard, each shard
+returns its top hits (IDs and scores), the coordinator merges them, then
+fetches the actual documents for the final top results (the “query then
+fetch” phases).</li>
+</ul>
+<p>Some consequences of this design:</p>
+<ul>
+<li><strong>The number of primary shards is fixed</strong> at index
+creation, because routing depends on it. Changing it means using the
+split or shrink APIs (with constraints) or reindexing. Teams that expect
+growth usually use <strong>time-based indices</strong> or
+<strong>rollover</strong> (a new index every day or every 50 GB) behind
+an alias, rather than one ever-growing index.</li>
+<li><strong>Scores are computed per shard.</strong> IDF depends on
+document frequencies, which differ slightly between shards. With small
+or unevenly distributed shards, the same document can get slightly
+different scores depending on its shard, which surprises people testing
+with tiny datasets.</li>
+<li><strong>Deep pagination is expensive.</strong> Asking for results
+10,000 to 10,010 means every shard must return its top 10,010, and the
+coordinator must sort them all. Elasticsearch limits
+<code>from + size</code> to 10,000 by default; for deep paging, use
+<code>search_after</code> with a sort key, which is cursor pagination
+(see the API design reading).</li>
+<li><strong>Every shard adds overhead</strong> in memory and cluster
+state. Elastic’s sizing guidance suggests aiming for shards of roughly
+<strong>10 to 50 GB</strong> and fewer than <strong>200 million
+documents</strong>, and it caps non-frozen shards at 1,000 per node by
+default. Thousands of tiny shards, often from daily indices with too
+many primaries, are a classic cause of slow, unstable clusters.</li>
+<li><strong>Replication is primary-backup:</strong> writes go to the
+primary shard, which forwards them to replicas. Elasticsearch has had
+several historical issues with data loss during network partitions,
+documented in Kyle Kingsbury’s Jepsen analyses; its replication model
+was substantially hardened in later versions with sequence numbers and
+primary terms, but it’s still wise not to treat a search cluster as the
+only copy of important data.</li>
+</ul>
+<h2 id="keeping-search-in-sync-with-your-database">7. Keeping search in
+sync with your database</h2>
+<p>In most architectures, the search index is a <strong>derived
+copy</strong> of data whose source of truth is a relational or document
+database. Keeping it in sync is often the hardest part of running search
+in practice.</p>
+<p>Options, roughly from simplest to most robust:</p>
+<ul>
+<li><strong>Dual writes:</strong> the application writes to the database
+and then to the search index. Simple, but a failure between the two
+leaves them inconsistent, and concurrent updates can be applied in the
+wrong order.</li>
+<li><strong>Transactional outbox:</strong> the application writes the
+change and an “index this” event in the same database transaction, and a
+worker processes the outbox into the index. This guarantees no lost
+updates (covered in the exactly-once reading).</li>
+<li><strong>Change data capture (CDC):</strong> a tool like Debezium
+reads the database’s log (the Postgres WAL or MySQL binlog) and
+publishes changes to Kafka, and a consumer updates the index. This
+captures every change, including ones made outside the application.</li>
+<li><strong>Periodic full reindex:</strong> rebuild the index from
+scratch into a new index, then switch an <strong>alias</strong> to it
+atomically. Even with CDC, you’ll need this for mapping changes,
+analyzer changes and recovery, so build it early.</li>
+</ul>
+<p>Two techniques make syncing safer. <strong>External
+versioning</strong> (<code>version_type=external</code>, using the
+database’s row version or a timestamp) makes Elasticsearch reject an
+update older than the one it already has, so out-of-order events don’t
+overwrite newer data. <strong>Aliases</strong> let you reindex in the
+background and switch atomically, with no downtime.</p>
+<h2 id="postgres-full-text-search-and-when-its-enough">8. Postgres
+full-text search, and when it’s enough</h2>
+<p>Not every application needs a separate search cluster. Postgres has
+built-in full-text search:</p>
+<ul>
+<li><code>to_tsvector('english', title || ' ' || body)</code> analyzes
+text into a <code>tsvector</code> of normalized lexemes with positions,
+using configurable dictionaries and stemmers.</li>
+<li><code>to_tsquery</code> or <code>websearch_to_tsquery</code> parses
+queries, including phrases, AND, OR and negation.</li>
+<li>A <strong>GIN index</strong> (generalized inverted index) on the
+<code>tsvector</code> gives the same postings-list structure described
+above.</li>
+<li><code>ts_rank</code> and <code>ts_rank_cd</code> score results,
+though they’re simpler than BM25, and ranking requires reading the
+matching rows, which gets slow when a query matches many documents.</li>
+<li>The <code>pg_trgm</code> extension adds trigram indexes for fuzzy
+matching, similarity searches and <code>LIKE '%...%'</code>
+queries.</li>
+</ul>
+<p>Postgres full-text search is a good fit when the data is already in
+Postgres, the corpus is moderate (up to millions of documents), and you
+value transactional consistency (no sync problem: the index is updated
+in the same transaction) over advanced relevance features. A dedicated
+engine is worth its operational cost when you need BM25-quality ranking
+at scale, complex analysis for many languages, faceting over large
+result sets, high query volume, or hybrid keyword and vector search.
+Extensions such as ParadeDB’s <code>pg_search</code>, which embeds a
+Rust search library (Tantivy) with BM25 into Postgres, are narrowing the
+gap.</p>
+<p>Other options worth knowing: <strong>Apache Solr</strong>, the other
+long-standing Lucene-based server; <strong>Tantivy</strong>, a
+Lucene-inspired library in Rust; and lighter engines such as
+<strong>Meilisearch</strong> and <strong>Typesense</strong>, which
+prioritize typo tolerance and instant search for applications over
+large-scale analytics.</p>
+<h2 id="making-search-good-in-practice">9. Making search good in
+practice</h2>
+<p>Most search quality problems aren’t solved by changing the engine. A
+short checklist:</p>
+<ol type="1">
+<li><strong>Collect real queries.</strong> Log what users search for,
+what they click and what returns zero results. Zero-result queries are
+the cheapest wins.</li>
+<li><strong>Build a judgment set</strong> of a few hundred
+representative queries with known good results, and measure changes
+against it (precision at k, NDCG), rather than tuning based on a handful
+of examples.</li>
+<li><strong>Get analysis right first:</strong> language-appropriate
+stemming, synonyms from your domain, and exact-match sub-fields for
+boosting.</li>
+<li><strong>Boost structure:</strong> title over body, exact over
+stemmed, phrase over scattered terms.</li>
+<li><strong>Blend in business signals</strong> carefully and measure
+their effect.</li>
+<li><strong>Add semantic or hybrid retrieval</strong> where vocabulary
+mismatch is the main problem.</li>
+<li><strong>Watch performance:</strong> shard counts and sizes, refresh
+interval, slow-query logs, deep pagination and expensive wildcard or
+regex queries.</li>
+</ol>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>An <strong>inverted index</strong> maps terms to <strong>postings
+lists</strong> of document IDs, with frequencies and positions. Query
+cost depends on the postings lists touched, not on collection size.</li>
+<li><strong>Analysis</strong> (character filters, tokenizer, token
+filters: lowercasing, stemming, synonyms, n-grams) must be compatible at
+index and query time. Index fields several ways with
+<strong>multi-fields</strong>; use <strong>keyword</strong> fields for
+exact values.</li>
+<li><strong>BM25</strong> improves on TF-IDF with <strong>term-frequency
+saturation (k1, default 1.2)</strong> and <strong>length normalization
+(b, default 0.75)</strong>. Tune analysis and boosts before tuning k1
+and b, and measure with judged queries.</li>
+<li>Top-k queries use <strong>block-max WAND</strong> to skip documents
+that can’t make the top results; that’s why hit counts stop at
+<strong>10,000</strong> by default.</li>
+<li><strong>Lucene segments are immutable</strong>: deletes are bitsets,
+updates are delete-plus-add, and <strong>merges</strong> reclaim space,
+like an LSM tree.</li>
+<li><strong>Refresh</strong> (default <strong>1 s</strong>, only on
+indices searched in the last <strong>30 s</strong>) makes documents
+visible; <strong>flush</strong> makes them durable; the
+<strong>translog</strong> protects acknowledged writes in between.
+Search is <strong>near real-time</strong>.</li>
+<li>Elasticsearch/OpenSearch split indices into <strong>primary
+shards</strong> (fixed count; use rollover and aliases) and
+<strong>replicas</strong>; searches <strong>scatter and gather</strong>.
+Aim for <strong>10-50 GB</strong> shards, use
+<strong>search_after</strong> for deep paging.</li>
+<li>Keep search in sync with <strong>outbox or CDC</strong>, use
+<strong>external versioning</strong> and <strong>alias-swapped
+reindexes</strong>.</li>
+<li><strong>Postgres</strong> full-text search with <strong>GIN</strong>
+and <code>pg_trgm</code> is enough for many applications and avoids the
+sync problem.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Find the most common zero-result queries in your product’s search
+(or imagine what they’d be). Which are analysis problems, which are
+synonym problems, and which are genuinely missing content?</li>
+<li>Your users complain that a product they just edited doesn’t show up
+in search for a second or two. Explain why, and list your options.</li>
+<li>How would you keep a search index consistent with a Postgres
+database that’s also updated by batch jobs and admin scripts?</li>
+<li>When would you choose Postgres full-text search over Elasticsearch
+or OpenSearch for a new feature? What would make you switch later?</li>
+<li>Your cluster has 8,000 shards across 6 nodes, mostly from daily
+indices with 5 primaries each. What problems would you expect, and how
+would you fix them?</li>
+<li>Where would hybrid (keyword plus vector) search help your users, and
+how would you measure whether it’s better?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Elastic documentation: <a
+href="https://www.elastic.co/docs/manage-data/data-store/near-real-time-search">“Near
+real-time search”</a>, <a
+href="https://www.elastic.co/guide/en/elasticsearch/reference/master/index-modules-similarity.html">“Similarity
+settings”</a>, <a
+href="https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/size-shards">“Size
+your shards”</a></li>
+<li>Elastic blog, <a
+href="https://www.elastic.co/blog/practical-bm25-part-3-considerations-for-picking-b-and-k1-in-elasticsearch">“Practical
+BM25 – Part 3: Considerations for picking b and k1 in
+Elasticsearch”</a>, 2018</li>
+<li>S. Robertson and H. Zaragoza, “The Probabilistic Relevance
+Framework: BM25 and Beyond”, Foundations and Trends in Information
+Retrieval, 2009</li>
+<li>C. D. Manning, P. Raghavan, H. Schütze, <em>Introduction to
+Information Retrieval</em> (Cambridge University Press, 2008), chapters
+on inverted indexes, compression and scoring</li>
+<li>S. Ding and T. Suel, “Faster Top-k Document Retrieval Using
+Block-Max Indexes”, SIGIR 2011; Elastic blog on “Magic WAND: Faster
+Retrieval of Top Hits in Elasticsearch” (2019)</li>
+<li>Apache Lucene documentation (segments, merge policies, codecs, FSTs,
+BKD trees, doc values)</li>
+<li>Elasticsearch: The Definitive Guide, “Inside a Shard” chapters
+(segments, refresh, flush, translog)</li>
+<li>Kyle Kingsbury, Jepsen analyses of Elasticsearch (2014, 2015)</li>
+<li>PostgreSQL documentation: “Full Text Search”, GIN indexes,
+<code>pg_trgm</code></li>
+<li>Debezium documentation (change data capture)</li>
+</ul>
+<p><em>Note on verification: the 1-second refresh and 30-second
+search-idle behavior, BM25 as default with k1 = 1.2 and b = 0.75,
+Elastic’s BM25 tuning advice, and the shard sizing guidance (10-50 GB,
+under 200 million documents, 1,000 shards per node limit, split/reindex
+to change primaries) were read from the linked Elastic pages today. The
+Lucene 6 / Elasticsearch 5.0 switch to BM25, block-max WAND in Lucene 8
+and the 10,000 hit-count default, translog behavior, the
+<code>from + size</code> limit, FST/BKD/doc values internals, Jepsen
+findings, Postgres features and ParadeDB come from documentation and
+literature as I know them and weren’t re-fetched.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/databases.html">Databases</a><a class="chip" href="/topics/distributed-systems.html">Distributed Systems</a></div>
+          <div class="daynav"><a href="/reading/monoliths-microservices.html"><div class="kicker">← Older · Dec 4</div><div class="t">Monoliths, microservices and the modular middle: lessons from Shopify, Segment and Prime Video</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
