@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Streaming on object storage: tiered storage, Pulsar and diskless Kafka · The Daily Commit</title>
+  <meta name="description" content="Why message logs are moving from broker disks into S3-style object storage, and what that changes. Covers the cost structure of running Kafka in the cloud (storage, replication, cross-zone traffic), coupling of compute and storage and its operational pain, Kafka tiered storage (KIP-405, production-ready in 3.9), Apache Pulsar&#x27;s brokers plus BookKeeper design, WarpStream and other S3-native systems, diskless topics (KIP-1150, accepted March 2026) with a batch coordinator, the latency and request-cost trade-offs, effects on ordering, transactions and consumers, and how to choose.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Streaming on object storage: tiered storage, Pulsar and diskless Kafka</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>14 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#where-the-money-goes-in-a-cloud-kafka-cluster">Where the
+money goes in a cloud Kafka cluster</a><a href="#the-operational-cost-of-coupling-compute-and-storage">The
+operational cost of coupling compute and storage</a><a href="#kafka-tiered-storage-kip-405">Kafka tiered storage
+(KIP-405)</a><a href="#apache-pulsar-separate-layers-from-the-start">Apache Pulsar:
+separate layers from the start</a><a href="#s3-native-streaming-warpstream-and-friends">S3-native
+streaming: WarpStream and friends</a><a href="#diskless-topics-in-apache-kafka-kip-1150">Diskless topics in
+Apache Kafka (KIP-1150)</a><a href="#what-you-trade-away">What you trade away</a><a href="#how-to-choose">How to choose</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 14 min left</div>
+      </nav>
+      <article class="article" data-slug="streaming-on-object-storage" data-minutes="14">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/messaging.html">Messaging</a> · December 6, 2026 · 14 min</div>
+        <h1>Streaming on object storage: tiered storage, Pulsar and diskless Kafka</h1>
+        <p class="dek">Why message logs are moving from broker disks into S3-style object storage, and what that changes. Covers the cost structure of running Kafka in the cloud (storage, replication, cross-zone traffic), coupling of compute and storage and its operational pain, Kafka tiered storage (KIP-405, production-ready in 3.9), Apache Pulsar&#x27;s brokers plus BookKeeper design, WarpStream and other S3-native systems, diskless topics (KIP-1150, accepted March 2026) with a batch coordinator, the latency and request-cost trade-offs, effects on ordering, transactions and consumers, and how to choose.</p>
+<p>Kafka was designed in 2010 for LinkedIn’s data centers, where disks
+were cheap, network traffic between racks was free, and servers lived
+for years. Its design follows from that: each partition is a log stored
+on a broker’s local disk, and durability comes from copying every byte
+to two or three other brokers. In a public cloud, the same design runs
+into a different cost structure. Disks attached to instances are
+expensive per gigabyte compared with object storage, brokers are coupled
+to the data on them so scaling or replacing one means copying terabytes,
+and, most surprisingly, the network traffic between availability zones
+that replication depends on is billed per gigabyte. For high-throughput
+clusters, that cross-zone traffic can cost more than the servers. The
+response over the last few years has been to move the log, partly or
+entirely, into object storage like S3: first with <strong>tiered
+storage</strong>, then with systems like <strong>Apache Pulsar</strong>
+that separated serving from storage from the start, and most recently
+with <strong>“diskless”</strong> designs in which brokers keep no
+durable state at all. This reading covers why the shift is happening,
+how each design works, and what you give up.</p>
+<h2 id="where-the-money-goes-in-a-cloud-kafka-cluster">1. Where the
+money goes in a cloud Kafka cluster</h2>
+<p>Recall the basic Kafka write path (covered in the Kafka internals
+reading): a producer sends a batch to the partition’s
+<strong>leader</strong>, the leader appends it to its local log,
+<strong>followers</strong> fetch and append it too, and once enough
+in-sync replicas have it (<code>acks=all</code>,
+<code>min.insync.replicas</code>), the write is acknowledged. Consumers
+fetch from the leader (or, with KIP-392, from a follower in the same
+rack).</p>
+<p>For durability across zone failures, the three replicas sit in three
+different availability zones. On the major clouds, data transferred
+between zones in the same region is charged in each direction. Aiven’s
+guide to diskless Kafka puts it at <strong>up to $0.02 per GB each
+direction</strong> and points out that a typical cluster pays it on up
+to <strong>four paths</strong> for each byte:</p>
+<ol type="1">
+<li>producer to the leader, when the producer is in a different zone
+(two thirds of the time with three zones and random placement);</li>
+<li>leader to the first follower;</li>
+<li>leader to the second follower;</li>
+<li>leader to a consumer in another zone (avoidable with follower
+fetching).</li>
+</ol>
+<p>A cluster ingesting 1 GB/s produces several petabytes of cross-zone
+traffic a month. At a few cents a gigabyte, that’s a bill in the
+hundreds of thousands of dollars a year, before paying for instances or
+disks.</p>
+<p>Storage adds to it. Three replicas on block storage (EBS or similar)
+cost several times more per gigabyte than one copy in S3, which is
+itself replicated across zones by the provider. And retention multiplies
+it: keeping a week of data at 1 GB/s means about 600 TB of raw data, or
+1.8 PB with three replicas.</p>
+<h2 id="the-operational-cost-of-coupling-compute-and-storage">2. The
+operational cost of coupling compute and storage</h2>
+<p>The second problem is operational. In classic Kafka, a broker
+<em>is</em> its data:</p>
+<ul>
+<li><strong>Scaling out</strong> means adding brokers and <strong>moving
+partitions</strong> onto them, which copies their full logs over the
+network. Rebalancing a large cluster can take hours or days and competes
+with production traffic.</li>
+<li><strong>Replacing a failed broker</strong> means re-replicating
+everything it held.</li>
+<li><strong>Uneven load</strong> (hot partitions on one broker) is fixed
+by moving data.</li>
+<li><strong>Retention is limited by disk.</strong> Keeping months of
+data for replay or new consumers means buying lots of expensive disk, so
+most clusters keep days, and long-term history is copied to a data lake
+separately.</li>
+</ul>
+<p>The underlying issue is that storage and compute scale differently. A
+cluster may need more CPU at peak and far more storage for retention,
+but each broker bundles both. Databases went through the same shift a
+decade ago (Snowflake, Aurora, and the lakehouse designs from the
+Parquet and Iceberg reading), and messaging is now following.</p>
+<h2 id="kafka-tiered-storage-kip-405">3. Kafka tiered storage
+(KIP-405)</h2>
+<p>The first step was to keep the <strong>recent</strong> part of each
+partition on local disk and move <strong>older segments</strong> to
+object storage. This is <strong>KIP-405</strong>, first drafted in
+December 2018, accepted in February 2021, available as early access in
+Kafka 3.6, and declared <strong>production-ready in Kafka 3.9</strong>
+(November 2024).</p>
+<p>How it works:</p>
+<ul>
+<li>A partition’s log is a sequence of <strong>segments</strong>
+(files). Once a segment is closed (it’s no longer the active one being
+appended to), the leader copies it to a <strong>remote storage</strong>
+backend (S3, GCS, Azure Blob, HDFS) through a pluggable
+<code>RemoteStorageManager</code>.</li>
+<li>Metadata about which segments are remote is stored in an internal
+topic through a <code>RemoteLogMetadataManager</code>.</li>
+<li>Two retention settings apply: <strong>local retention</strong>
+(<code>local.retention.ms</code> / <code>local.retention.bytes</code>),
+how long segments stay on disk, and the normal <strong>total
+retention</strong>, how long they’re kept at all.</li>
+<li>Consumers reading recent data are served from local disk as before.
+Consumers reading old data (a new consumer group replaying from the
+beginning, a backfill) are served by the broker fetching from remote
+storage.</li>
+</ul>
+<p>What it gives you:</p>
+<ul>
+<li><strong>Much cheaper long retention</strong>, since the bulk of the
+data is a single copy in object storage.</li>
+<li><strong>Smaller local disks</strong> and <strong>faster rebalancing
+and recovery</strong>, since moving a partition only copies its local
+tail.</li>
+<li><strong>Isolation</strong> between catch-up reads and live traffic
+is partly improved, since historical reads don’t thrash the page cache
+with old data in the same way (though they still go through the
+broker).</li>
+</ul>
+<p>What it doesn’t change: the <strong>hot path is unchanged</strong>.
+Producers still write to a leader, followers still replicate across
+zones, and cross-zone traffic for recent data is the same. Tiered
+storage solves the retention and elasticity problems, not the network
+bill. It also has limits worth checking for your version, such as
+restrictions with compacted topics.</p>
+<h2 id="apache-pulsar-separate-layers-from-the-start">4. Apache Pulsar:
+separate layers from the start</h2>
+<p><strong>Apache Pulsar</strong>, created at Yahoo and open-sourced in
+2016, took a different approach from the beginning: <strong>brokers
+don’t own data.</strong></p>
+<ul>
+<li><strong>Brokers</strong> are stateless serving nodes. They handle
+producer and consumer connections, own topics for a while, and cache
+recent data.</li>
+<li><strong>Apache BookKeeper</strong> stores the data. A topic’s log is
+a series of <strong>ledgers</strong>, each written to a set of storage
+nodes called <strong>bookies</strong>.</li>
+<li>Metadata lives in ZooKeeper or another metadata store.</li>
+</ul>
+<p>When writing a ledger, BookKeeper uses three numbers: an
+<strong>ensemble</strong> size (how many bookies the ledger is striped
+across), a <strong>write quorum</strong> (how many bookies each entry is
+written to) and an <strong>ack quorum</strong> (how many must confirm
+before the write is acknowledged). For example, ensemble 5, write quorum
+3, ack quorum 2. Because entries are striped across bookies and each
+ledger is relatively short-lived, a topic’s data is spread over many
+nodes, and adding bookies adds capacity immediately without rebalancing
+old data.</p>
+<p>Pulsar’s design delivers some of the benefits that Kafka gained
+later: brokers can be added or replaced without moving data, a topic can
+move to another broker in seconds, and Pulsar added <strong>tiered
+storage</strong> to object storage early (offloading old ledgers to S3).
+It also has built-in multi-tenancy, geo-replication and both streaming
+and queue-style subscriptions (shared, key-shared, failover), which
+suits some use cases better than Kafka’s partition-per-consumer
+model.</p>
+<p>The costs: Pulsar has more moving parts (brokers, bookies, metadata
+store) to operate and tune, its ecosystem is smaller than Kafka’s, and
+BookKeeper still replicates writes across zones, so the cross-zone
+traffic problem remains. Pulsar shows that separating serving from
+storage solves elasticity, but replication between storage nodes still
+costs network.</p>
+<h2 id="s3-native-streaming-warpstream-and-friends">5. S3-native
+streaming: WarpStream and friends</h2>
+<p>The more radical idea is to make the object store the
+<strong>only</strong> durable storage, so that durability comes from
+S3’s own replication (which is free to the user across zones) instead of
+broker-to-broker copying.</p>
+<p><strong>WarpStream</strong>, launched in 2023 by Richard Artoul and
+Ryan Worl, built a Kafka-protocol-compatible system on this idea. Its
+“agents” are stateless: they accept produce requests, buffer data from
+<strong>many partitions together</strong> for a short time, write it to
+object storage as one file, and then commit the metadata (which offsets
+of which partitions are in which file) to a separate metadata service.
+Consumers read through agents, which fetch file ranges from object
+storage and cache them. With no local state, agents can be scaled,
+replaced and run in any zone, and producers and consumers can talk to
+agents in their own zone, avoiding cross-zone charges entirely.
+<strong>Confluent acquired WarpStream in September 2024</strong>,
+offering it as a bring-your-own-cloud option, and Confluent’s own cloud
+service had already been moving towards object-storage-based designs.
+Other systems in the same space include AutoMQ, Bufstream, and
+Redpanda’s and StreamNative’s object-storage-based offerings.</p>
+<p>The trick that makes this affordable is <strong>batching across
+partitions</strong>. Object stores charge per request (PUT and GET), and
+an S3 PUT takes tens of milliseconds or more. Writing one object per
+partition per batch would be slow and expensive. Writing one object per
+broker every few hundred milliseconds, containing data for hundreds of
+partitions, keeps request costs low. The flip side is that a consumer
+reading one partition needs to read byte ranges from many objects, which
+is why these systems rely on caching and background
+<strong>compaction</strong> that rewrites small multi-partition objects
+into larger, per-partition ones.</p>
+<h2 id="diskless-topics-in-apache-kafka-kip-1150">6. Diskless topics in
+Apache Kafka (KIP-1150)</h2>
+<p>In April 2025, Aiven proposed bringing this design into Apache Kafka
+itself as <strong>KIP-1150: Diskless Topics</strong>. After a year of
+discussion, including competing proposals (KIP-1176 for tiering the
+active segment, and KIP-1183 for unified shared storage, whose authors
+withdrew in favor of KIP-1150), the vote <strong>passed on March 2,
+2026</strong>. It’s an umbrella KIP; the detailed design is split into
+follow-ups including <strong>KIP-1163 (Diskless Core)</strong>,
+<strong>KIP-1164 (the batch/diskless coordinator)</strong> and
+<strong>KIP-1165 (object compaction)</strong>.</p>
+<p>The design, as described in Aiven’s guide:</p>
+<ul>
+<li>A topic can be created as <strong>diskless</strong>. Classic topics
+remain available in the same cluster, so you choose per topic.</li>
+<li>Any broker can accept writes for a diskless partition; there’s no
+single leader holding the data. Brokers buffer produced batches and
+upload them as <strong>shared objects</strong> containing data for many
+partitions, sized at a few megabytes (smaller objects lower latency but
+increase request costs; larger ones do the opposite).</li>
+<li>After uploading, the broker sends the object ID and byte ranges to a
+<strong>batch coordinator</strong>, which acts as a centralized,
+order-preserving sequencer: it assigns the <strong>offsets</strong> for
+each partition’s batches. Only after that is the produce request
+acknowledged.</li>
+<li>Reads find the relevant objects through the coordinator’s metadata,
+and brokers cache data so repeated reads don’t go to object storage each
+time. Aiven’s guide estimates around <strong>100 ms</strong> for cold
+reads from object storage and <strong>under 20 ms</strong> for cached
+reads.</li>
+<li><strong>Object compaction</strong> later rewrites the small shared
+objects into larger per-partition segments for efficient historical
+reads.</li>
+</ul>
+<p>Combined with rack-aware producer partitioning and consumers reading
+in their own zone, the aim is to remove almost all cross-zone data
+transfer. Aiven claims cost reductions of <strong>up to 80%</strong> for
+suitable workloads. The KIP doesn’t set a release date, and some
+features (Aiven mentions exactly-once semantics) will follow in later
+KIPs.</p>
+<figure class="diagram"><svg viewBox="0 0 760 360" role="img" aria-label="Three Kafka storage designs compared: classic replication on local disks, tiered storage that moves old segments to object storage, and diskless topics where brokers write directly to object storage" font-size="13"><text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Where the log lives: three generations of Kafka storage</text><text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Each step moves more of the log from broker disks into object storage, trading latency for cost and elasticity.</text><rect x="24" y="70" width="220" height="230" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect><text x="134" y="94" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Classic Kafka</text><text x="134" y="116" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Leader + 2 followers, each with</text><text x="134" y="132" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">local disks in different AZs</text><text x="38" y="166" font-size="11" fill="var(--cds-text-secondary)">• producer → leader (cross-AZ)</text><text x="38" y="190" font-size="11" fill="var(--cds-text-secondary)">• leader → 2 followers (cross-AZ)</text><text x="38" y="214" font-size="11" fill="var(--cds-text-secondary)">• consumer reads leader</text><text x="38" y="238" font-size="11" fill="var(--cds-text-secondary)">• all data kept on broker disks</text><text x="134" y="284" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">durability = replication</text><rect x="270" y="70" width="220" height="230" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect><text x="380" y="94" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Tiered storage (KIP-405)</text><text x="380" y="116" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Recent segments on local disk,</text><text x="380" y="132" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">older segments in object storage</text><text x="284" y="166" font-size="11" fill="var(--cds-text-secondary)">• hot path unchanged</text><text x="284" y="190" font-size="11" fill="var(--cds-text-secondary)">• closed segments copied to S3</text><text x="284" y="214" font-size="11" fill="var(--cds-text-secondary)">• old reads fetched from S3</text><text x="284" y="238" font-size="11" fill="var(--cds-text-secondary)">• smaller disks, faster rebalance</text><text x="380" y="284" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">production-ready in Kafka 3.9</text><rect x="516" y="70" width="220" height="230" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect><text x="626" y="94" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Diskless (KIP-1150 etc.)</text><text x="626" y="116" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Stateless brokers write batches</text><text x="626" y="132" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">straight to object storage</text><text x="530" y="166" font-size="11" fill="var(--cds-text-secondary)">• batches from many partitions</text><text x="530" y="190" font-size="11" fill="var(--cds-text-secondary)">• in one shared object</text><text x="530" y="214" font-size="11" fill="var(--cds-text-secondary)">• coordinator assigns offsets</text><text x="530" y="238" font-size="11" fill="var(--cds-text-secondary)">• no broker-to-broker replication</text><text x="626" y="284" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">durability = object store</text><text x="24" y="326" font-size="11.5" fill="var(--cds-text-secondary)">Latency (left to right): milliseconds on local disk, then cold reads ~100 ms from S3, then produce latency bounded by object PUTs.</text><text x="24" y="344" font-size="11.5" fill="var(--cds-text-secondary)">Cross-AZ traffic (left to right): paid on every replica, then still paid on the hot path, then mostly avoided.</text></svg></figure>
+<h2 id="what-you-trade-away">7. What you trade away</h2>
+<p>Object-storage-based streaming isn’t free. The trade-offs:</p>
+<ul>
+<li><strong>Higher produce latency.</strong> A write isn’t acknowledged
+until it’s in object storage and sequenced. With S3 Standard, that
+typically means hundreds of milliseconds end to end, compared with
+single-digit milliseconds for classic Kafka on local disks.
+Lower-latency storage classes (such as S3 Express One Zone) and smaller
+objects can reduce this, at higher cost. For logging, analytics, CDC to
+a lake and most event pipelines, a few hundred milliseconds don’t
+matter. For request-response patterns built on Kafka, or trading and
+gaming systems, they do.</li>
+<li><strong>Request costs.</strong> Object stores bill per request.
+Throughput that’s too low to fill objects efficiently, or many consumers
+reading small ranges, can make request costs significant. These designs
+favor high-throughput topics.</li>
+<li><strong>A new critical component.</strong> The coordinator or
+metadata service is on every write path. It must be highly available and
+fast, and its design determines ordering guarantees and throughput
+limits.</li>
+<li><strong>Feature gaps.</strong> Transactions, exactly-once semantics,
+compacted topics and some admin operations depend on assumptions about
+leaders and local logs, so they’re often added later or work
+differently.</li>
+<li><strong>Dependence on the provider’s object store</strong>, its
+consistency model and its availability. S3 has been strongly consistent
+since 2020, which these designs rely on.</li>
+</ul>
+<p>The trade-off also has a clear upside beyond cost:
+<strong>elasticity</strong>. When brokers are stateless, you can
+autoscale them like web servers, replace them freely and run them in the
+same zone as your producers and consumers. Long retention becomes nearly
+free, which makes Kafka more usable as a system of record and as a
+source for lakehouse tables (several vendors now expose topics directly
+as Iceberg tables).</p>
+<h2 id="how-to-choose">8. How to choose</h2>
+<p>A practical way to think about it:</p>
+<ul>
+<li><strong>Classic Kafka (with KRaft)</strong> remains the right choice
+for <strong>low-latency</strong> topics, moderate volumes where
+cross-zone costs are small, on-premises deployments, and workloads that
+need every Kafka feature today.</li>
+<li><strong>Tiered storage</strong> is the easy win for <strong>long
+retention</strong> and faster operations, with no change to latency or
+clients. If you run Kafka 3.9 or later and keep more than a few days of
+data, it’s worth evaluating.</li>
+<li><strong>Diskless or S3-native systems</strong> fit
+<strong>high-throughput, latency-tolerant</strong> topics in the cloud:
+logs, metrics, clickstreams, CDC feeds into a lake. Because KIP-1150
+allows diskless and classic topics side by side, the likely pattern is
+mixing them in one cluster, not choosing one design for everything.</li>
+<li><strong>Pulsar</strong> fits when you want its feature set (built-in
+multi-tenancy, geo-replication, queue-style subscriptions) and can
+operate its components.</li>
+</ul>
+<p>Before switching, measure: per-topic throughput and latency
+requirements, cross-zone traffic in your cloud bill, retention needs,
+and consumer patterns (many small consumers reading cold data can be
+expensive on object storage).</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>Kafka’s design assumed cheap disks and free networks. In the cloud,
+<strong>cross-zone replication traffic</strong> (up to <strong>$0.02/GB
+each direction</strong>, paid on up to <strong>four paths</strong> per
+byte) and replicated block storage dominate cost.</li>
+<li>Coupling data to brokers makes <strong>scaling, rebalancing and
+recovery</strong> slow, and limits retention.</li>
+<li><strong>Tiered storage (KIP-405)</strong>, production-ready in
+<strong>Kafka 3.9</strong>, moves closed segments to object storage:
+cheaper retention and faster operations, but the <strong>hot path and
+its cross-zone traffic are unchanged</strong>.</li>
+<li><strong>Pulsar</strong> separates stateless brokers from
+<strong>BookKeeper</strong> storage (ensemble, write quorum, ack
+quorum), giving elasticity, but storage-node replication still crosses
+zones.</li>
+<li><strong>S3-native systems</strong> like <strong>WarpStream</strong>
+(acquired by Confluent, <strong>September 2024</strong>) use stateless
+agents, batch many partitions into each object and commit offsets in a
+metadata service, relying on the object store for durability.</li>
+<li><strong>KIP-1150 diskless topics</strong> (accepted <strong>March 2,
+2026</strong>) bring that design to Apache Kafka with a <strong>batch
+coordinator</strong> that sequences offsets, <strong>object
+compaction</strong>, and per-topic choice; Aiven claims up to
+<strong>80%</strong> cost savings.</li>
+<li>The trade-offs are <strong>higher produce latency</strong> (hundreds
+of ms), <strong>per-request costs</strong>, a <strong>critical
+coordinator</strong>, and <strong>feature gaps</strong> such as
+exactly-once at first. Choose per topic.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Look at your cloud bill: how much of your streaming cost is
+cross-zone traffic, and how much is storage? Which design change would
+affect it most?</li>
+<li>Which of your topics could tolerate 300-500 ms of produce latency,
+and which couldn’t?</li>
+<li>If retention were nearly free, would you keep months of events in
+Kafka? What new uses would that enable, and what risks (privacy, schema
+evolution) would it create?</li>
+<li>What happens to a diskless cluster if the batch coordinator becomes
+slow? How would you design it to fail safely?</li>
+<li>When would Pulsar’s queue-style subscriptions be a better fit than
+Kafka consumer groups or share groups?</li>
+<li>How would you migrate a high-volume topic from classic to diskless
+storage without disrupting consumers?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Aiven, <a
+href="https://aiven.io/blog/guide-diskless-apache-kafka-kip-1150">“The
+Hitchhiker’s guide to Diskless Kafka”</a>, April 2025, and <a
+href="https://aiven.io/blog/kip-1150-accepted-and-the-road-ahead">“KIP-1150
+Accepted, and the Road Ahead”</a>, March 2026</li>
+<li>Apache Kafka, <a
+href="https://cwiki.apache.org/confluence/display/KAFKA/KIP-1150:+Diskless+Topics">KIP-1150:
+Diskless Topics</a>, KIP-1163, KIP-1164, KIP-1165; KIP-405: Kafka Tiered
+Storage</li>
+<li>Apache Kafka, <a
+href="https://kafka.apache.org/blog/2024/11/06/apache-kafka-3.9.0-release-announcement/">“Apache
+Kafka 3.9.0 Release Announcement”</a>, November 2024, and <a
+href="https://kafka.apache.org/39/operations/tiered-storage/">tiered
+storage operations docs</a></li>
+<li>TechCrunch, <a
+href="https://techcrunch.com/2024/09/09/confluent-acquires-streaming-data-startup-warpstream/">“Confluent
+acquires streaming data startup WarpStream”</a>, September 2024;
+WarpStream architecture documentation and blog</li>
+<li>Apache Pulsar and Apache BookKeeper documentation (architecture,
+ledgers, ensemble/write/ack quorum, tiered storage)</li>
+<li>KIP-392: Allow consumers to fetch from closest replica</li>
+<li>J. Kreps, N. Narkhede, J. Rao, “Kafka: a Distributed Messaging
+System for Log Processing”, NetDB 2011</li>
+<li>AWS, Amazon S3 strong read-after-write consistency announcement
+(December 2020); AWS data transfer pricing pages</li>
+</ul>
+<p><em>Note on verification: the KIP-1150 timeline and related KIPs,
+Aiven’s cross-zone cost figures, coordinator design, object sizing and
+read latencies and 80% claim, Kafka 3.9’s tiered storage status, and the
+WarpStream acquisition details were read from the linked pages today.
+KIP-405 details (local retention settings, plugin interfaces,
+compacted-topic limits), WarpStream’s internal design, Pulsar/BookKeeper
+internals, produce latency ranges for S3-based systems, and the other
+vendors mentioned come from documentation as I know it and weren’t
+re-fetched. The 1 GB/s cost and storage figures are illustrative
+arithmetic.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/messaging.html">Messaging</a><a class="chip" href="/topics/infrastructure.html">Infrastructure</a></div>
+          <div class="daynav"><a href="/reading/search-engines-lucene.html"><div class="kicker">← Older · Dec 5</div><div class="t">How search engines work: inverted indexes, BM25 and Lucene under Elasticsearch</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
