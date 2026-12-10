@@ -1,0 +1,761 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inside the Kubernetes control plane: watches, reconcile loops and how it falls over · The Daily Commit</title>
+  <meta name="description" content="How Kubernetes turns a YAML file into running containers, and what that design teaches about building control planes in general. Covers desired versus actual state, etcd revisions and watches, the API server request path, optimistic concurrency and server-side apply, the watch cache and consistent reads from cache, informers and work queues, level-triggered reconciliation, owner references and finalizers, the scheduler&#x27;s filter and score cycle, kubelets and node leases, API Priority and Fairness, the OpenAI December 2024 outage, scaling limits, and a checklist for writing controllers that don&#x27;t hurt the cluster.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Inside the Kubernetes control plane: watches, reconcile loops and how it falls over</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>24 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#desired-state-actual-state-and-the-loop-between-them">Desired
+state, actual state, and the loop between them</a><a href="#etcd-one-consistent-store-with-a-history">etcd: one
+consistent store with a history</a><a href="#the-api-server-the-only-door">The API server: the only
+door</a><a href="#informers-how-clients-watch-without-drowning">Informers: how
+clients watch without drowning</a><a href="#reconciliation-level-triggered-idempotent-restartable">Reconciliation: level-triggered, idempotent, restartable</a><a href="#the-scheduler">The scheduler</a><a href="#kubelets-node-health-and-the-data-plane">Kubelets, node
+health and the data plane</a><a href="#protecting-the-api-server">Protecting the API server</a><a href="#case-study-openai-11-december-2024">Case study: OpenAI, 11
+December 2024</a><a href="#scale-limits-and-operating-notes">Scale limits and operating
+notes</a><a href="#using-the-pattern-outside-kubernetes">Using the pattern
+outside Kubernetes</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 24 min left</div>
+      </nav>
+      <article class="article" data-slug="kubernetes-control-plane" data-minutes="24">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/infrastructure.html">Infrastructure</a> · December 10, 2026 · 24 min</div>
+        <h1>Inside the Kubernetes control plane: watches, reconcile loops and how it falls over</h1>
+        <p class="dek">How Kubernetes turns a YAML file into running containers, and what that design teaches about building control planes in general. Covers desired versus actual state, etcd revisions and watches, the API server request path, optimistic concurrency and server-side apply, the watch cache and consistent reads from cache, informers and work queues, level-triggered reconciliation, owner references and finalizers, the scheduler&#x27;s filter and score cycle, kubelets and node leases, API Priority and Fairness, the OpenAI December 2024 outage, scaling limits, and a checklist for writing controllers that don&#x27;t hurt the cluster.</p>
+<p>Most backend engineers use Kubernetes every day and treat it as a
+black box: you <code>kubectl apply</code> a Deployment and, a few
+seconds later, pods are running. Behind that is one of the most widely
+copied designs in infrastructure: a <strong>declarative control
+plane</strong> built from a strongly consistent store, a single API
+front door, and dozens of independent <strong>control loops</strong>
+that each watch for changes and nudge the world toward what was asked
+for. Understanding that design pays off twice. It explains the behaviour
+you see in production (why a pod is stuck in <code>Terminating</code>,
+why your operator hammers the API server, why a cluster can keep serving
+traffic with its control plane down but can’t heal), and it gives you a
+pattern you can reuse when you build your own control planes for
+databases, tenants, or feature rollouts. This reading walks through the
+pieces in the order a request touches them, then looks at how the whole
+thing fails, using OpenAI’s December 2024 outage as the case study.</p>
+<h2 id="desired-state-actual-state-and-the-loop-between-them">1. Desired
+state, actual state, and the loop between them</h2>
+<p>There are two ways to tell a system what to do.</p>
+<p>An <strong>imperative</strong> API takes commands: “start three
+containers on these machines”. The caller is responsible for what
+happens when a machine dies halfway, when a command is retried, or when
+two callers send conflicting commands.</p>
+<p>A <strong>declarative</strong> API takes goals: “there should be
+three replicas of this container”. The system stores the goal, compares
+it with reality, and keeps acting until they match. If a machine dies an
+hour later, the difference reappears and the system acts again. No
+caller has to be around.</p>
+<p>Kubernetes is declarative all the way down. Every object has, by
+convention, a <strong>spec</strong> (what you want, written by users or
+higher-level controllers) and a <strong>status</strong> (what is true,
+written by the controller responsible for it). The job of the control
+plane is to drive status toward spec, forever.</p>
+<p>The architecture that does this has a small number of moving parts,
+shown in the diagram:</p>
+<figure class="diagram"><svg viewBox="0 0 760 372" role="img" aria-label="The Kubernetes control plane: etcd stores state, the API server is its only client and serves watches from a cache, and controllers, the scheduler and kubelets watch for changes and write back, each running an observe, diff, act loop" font-size="13"><defs><marker id="kc1210" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">The Kubernetes control plane is a hub of watches and loops</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Only the API server talks to etcd. Everything else watches the API server and writes back through it.</text>
+<rect x="24" y="110" width="160" height="68" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect>
+<text x="104" y="136" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">etcd</text>
+<text x="104" y="158" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Raft, revisions, watch</text>
+<line x1="186" y1="132" x2="246" y2="132" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#kc1210)"></line>
+<text x="216" y="125" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">events</text>
+<line x1="246" y1="158" x2="186" y2="158" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#kc1210)"></line>
+<text x="216" y="174" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">writes</text>
+<rect x="250" y="70" width="230" height="148" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect>
+<text x="365" y="94" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">kube-apiserver</text>
+<text x="365" y="122" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">authn, authz, admission</text>
+<text x="365" y="146" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">API Priority and Fairness</text>
+<text x="365" y="170" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">watch cache per resource</text>
+<text x="365" y="194" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">stateless, scale it out</text>
+<line x1="484" y1="92" x2="536" y2="92" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-start="url(#kc1210)" marker-end="url(#kc1210)"></line>
+<line x1="484" y1="144" x2="536" y2="144" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-start="url(#kc1210)" marker-end="url(#kc1210)"></line>
+<line x1="484" y1="196" x2="536" y2="196" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-start="url(#kc1210)" marker-end="url(#kc1210)"></line>
+<rect x="540" y="70" width="196" height="44" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="638" y="88" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">Controllers</text>
+<text x="638" y="105" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">informer cache + work queue</text>
+<rect x="540" y="122" width="196" height="44" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="638" y="140" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">Scheduler</text>
+<text x="638" y="157" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">binds pending pods to nodes</text>
+<rect x="540" y="174" width="196" height="44" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="638" y="192" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">kubelet (one per node)</text>
+<text x="638" y="209" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">runs and reports its pods</text>
+<text x="24" y="246" font-size="11.5" fill="var(--cds-text-secondary)">Inside every controller, the same loop runs. If it crashes, it restarts from whatever state it sees now.</text>
+<rect x="24" y="262" width="160" height="40" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="104" y="286" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">1  Observe (cache)</text>
+<line x1="186" y1="282" x2="208" y2="282" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#kc1210)"></line>
+<rect x="212" y="262" width="160" height="40" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="292" y="286" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">2  Diff spec vs status</text>
+<line x1="374" y1="282" x2="396" y2="282" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#kc1210)"></line>
+<rect x="400" y="262" width="160" height="40" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="480" y="286" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">3  Act (create/patch)</text>
+<line x1="562" y1="282" x2="584" y2="282" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#kc1210)"></line>
+<rect x="588" y="262" width="148" height="40" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="662" y="286" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">4  Write status</text>
+<path d="M662,304 L662,320 L104,320 L104,306" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#kc1210)"></path>
+<text x="383" y="334" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">repeat on every change, and on a timer</text>
+<text x="24" y="360" font-size="11.5" fill="var(--cds-text-secondary)">Level-triggered: act on the state you can see now, not on the events you might have missed.</text>
+</svg></figure>
+<ul>
+<li><strong>etcd</strong> stores every object and is the only durable
+state.</li>
+<li><strong>kube-apiserver</strong> is the only component that talks to
+etcd. It authenticates, authorises, validates and stores requests, and
+serves <strong>watches</strong> so others learn about changes.</li>
+<li><strong>Controllers</strong> (most of them bundled in
+kube-controller-manager, plus any operators you install) each own one
+kind of object. They watch the objects they care about and create,
+update or delete other objects to make status match spec.</li>
+<li><strong>kube-scheduler</strong> is a controller with a narrow job:
+for every pod without a node, pick a node and record the choice.</li>
+<li><strong>kubelet</strong> runs on every node, watches for pods bound
+to its node, starts and stops containers, and reports status.</li>
+</ul>
+<p>Notice what is missing: there is no orchestrator that calls
+components in order. The Deployment controller does not call the
+scheduler, and the scheduler does not call the kubelet. Each component
+only reads and writes objects through the API server. They coordinate
+through <strong>shared state</strong>, not messages. That is what makes
+the system robust to any single component restarting, and it is also why
+an overloaded API server hurts everything at once.</p>
+<h2 id="etcd-one-consistent-store-with-a-history">2. etcd: one
+consistent store with a history</h2>
+<p>etcd is a key-value store replicated with <strong>Raft</strong> (see
+the Raft reading for how that works). Every write goes through the
+leader and is committed once a majority of members have it on disk, so
+etcd survives the loss of a minority of members and never serves two
+different values for the same key at the same revision.</p>
+<p>Two etcd features shape the whole of Kubernetes:</p>
+<ul>
+<li><strong>Revisions.</strong> etcd keeps a single, cluster-wide,
+monotonically increasing <strong>revision</strong> counter. Every write
+increments it and every key records the revision at which it was last
+modified. Kubernetes exposes this to clients as an object’s
+<strong>resourceVersion</strong>. You should treat resourceVersion as an
+opaque string, but under the hood it is the etcd revision, which is why
+it is comparable within one cluster.</li>
+<li><strong>Watch.</strong> A client can ask etcd for every change to a
+key prefix <strong>starting at a given revision</strong>. Because etcd
+keeps a history of recent revisions (multi-version concurrency control,
+compacted periodically), a client that was briefly disconnected can
+resume exactly where it left off and not miss anything. If it asks for a
+revision that has already been compacted away, it gets an error and has
+to start over from a fresh read.</li>
+</ul>
+<p>etcd is deliberately small. It holds the whole dataset in a single
+B+tree file (bbolt) that is memory-mapped, it has a storage quota (the
+default backend quota is 2 GB, and the etcd docs suggest not going above
+8 GB), and every write needs an fsync on a majority of members. That
+means etcd performance is mostly about <strong>disk latency</strong> and
+<strong>dataset size</strong>. Large clusters typically put etcd on
+dedicated fast SSDs, run regular defragmentation after compaction, and
+sometimes store high-churn <code>Event</code> objects in a separate etcd
+cluster so they don’t crowd out everything else.</p>
+<p>The lesson for your own designs: a control plane wants a small,
+strongly consistent store with a change feed and a revision number.
+etcd, ZooKeeper, Consul, FoundationDB, or a Postgres table with a
+sequence and logical decoding can all play this role. Do not put bulk
+data in it.</p>
+<h2 id="the-api-server-the-only-door">3. The API server: the only
+door</h2>
+<p>Every read and write, from <code>kubectl</code>, from controllers,
+from kubelets, goes through kube-apiserver. A write passes through a
+pipeline:</p>
+<ol type="1">
+<li><strong>Authentication</strong>: who is this? (client certificates,
+service-account tokens, OIDC).</li>
+<li><strong>Authorization</strong>: may they do this verb on this
+resource in this namespace? (usually RBAC, sometimes webhooks).</li>
+<li><strong>Mutating admission</strong>: built-in plugins and
+<strong>mutating webhooks</strong> may change the object, for example
+injecting a sidecar or default resource limits.</li>
+<li><strong>Schema validation</strong> of the object.</li>
+<li><strong>Validating admission</strong>: built-in plugins,
+<strong>validating webhooks</strong>, and since recent releases
+<strong>ValidatingAdmissionPolicy</strong> written in CEL, which runs
+in-process. Any of them can reject the request.</li>
+<li><strong>Storage</strong>: the object is serialised and written to
+etcd with a compare-and-swap on its resourceVersion.</li>
+</ol>
+<p>Webhooks deserve a warning. They are remote calls in the write path
+of every matching request. A slow webhook slows every pod creation; a
+webhook whose backend is down will, if its <code>failurePolicy</code> is
+<code>Fail</code>, block those writes entirely. A classic self-inflicted
+outage is a webhook that matches pods in the namespace where the
+webhook’s own pods run: the webhook’s pods die, they can’t be recreated
+because the webhook is down, and the cluster is stuck until someone
+deletes the webhook configuration. Scope webhooks narrowly with
+selectors, set short timeouts, and exclude system namespaces.</p>
+<h3 id="optimistic-concurrency">Optimistic concurrency</h3>
+<p>Two controllers might update the same object at once. Kubernetes uses
+<strong>optimistic concurrency</strong>: an update must carry the
+resourceVersion the client read. If the object has changed since, etcd’s
+compare-and-swap fails and the API server returns <strong>409
+Conflict</strong>. The client is expected to re-read and retry. There
+are no locks to leak and no long-held transactions, which is exactly
+what you want when hundreds of independent loops write to the same
+store. Controllers see conflicts all the time and treat them as
+normal.</p>
+<h3 id="server-side-apply-and-field-ownership">Server-side apply and
+field ownership</h3>
+<p>Optimistic concurrency stops lost updates, but it doesn’t say who
+owns which part of an object. If a Horizontal Pod Autoscaler sets
+<code>replicas: 7</code> and someone later re-applies a YAML file that
+says <code>replicas: 3</code>, who should win? <strong>Server-side
+apply</strong> (GA since 1.22) tracks a <strong>field manager</strong>
+for every field. Applying a field that another manager owns is a
+conflict unless you force it. That turns implicit fights between tools
+into explicit, inspectable ownership, and it is the right default for
+controllers that only want to manage a few fields of an object others
+also touch.</p>
+<h3 id="the-watch-cache">The watch cache</h3>
+<p>If every watch and list went straight to etcd, etcd would melt.
+Instead, the API server keeps a <strong>watch cache</strong> per
+resource type: it holds one etcd watch per type, keeps the current
+objects plus a sliding window of recent changes in memory, and fans
+those changes out to every client watch. A thousand kubelets watching
+pods cost etcd one watch, not a thousand.</p>
+<p>Reads are trickier. A plain <code>LIST</code> in Kubernetes defaults
+to being <strong>strongly consistent</strong>: it must reflect every
+write committed before it. Historically the API server served those by
+doing a quorum read from etcd, which for a large resource means reading
+and deserialising every object, then filtering by label or field
+selector in the API server’s memory. A kubelet that wants “pods on my
+node” still caused the server to process every pod in the cluster.
+Clients could pass <code>resourceVersion=0</code> to read from the cache
+instead, but then they accepted possibly stale data.</p>
+<p>Kubernetes 1.31 promoted <strong>consistent reads from cache</strong>
+to beta. The API server asks etcd for its current revision (using etcd’s
+progress notifications), waits until its watch cache has caught up to at
+least that revision, and then answers from memory. Same guarantee,
+without the quorum read and the full deserialisation. It is a nice
+example of a general trick: if you have a cache fed by an ordered change
+stream, you can serve consistent reads by waiting until the cache
+reaches the store’s latest position.</p>
+<h3 id="list-is-the-expensive-verb">LIST is the expensive verb</h3>
+<p>A watch is cheap once established. A LIST of a big resource is not:
+the server builds the whole response in memory before sending it.
+Kubernetes’ own blog post on API streaming describes a synthetic test
+where the API server ran out of memory while serving only 16 informers
+listing a large resource at once. The usual triggers are many clients
+relisting at the same time, for example after an API server restart or a
+network blip. Two mitigations exist: <strong>pagination</strong>
+(<code>limit</code> and <code>continue</code>) for ordinary lists, and
+<strong>streaming lists</strong> (the WatchList feature, introduced as
+alpha in 1.27), where an informer opens a watch with
+<code>sendInitialEvents=true</code>, receives the current objects as a
+stream of ADDED events, and gets a bookmark marking the end of the
+initial state. The server never has to hold the full list in memory.</p>
+<h2 id="informers-how-clients-watch-without-drowning">4. Informers: how
+clients watch without drowning</h2>
+<p>Controllers almost never call LIST and GET in a loop. They use an
+<strong>informer</strong> (in Go, from client-go; other languages have
+equivalents), which implements the <strong>list-then-watch</strong>
+pattern:</p>
+<ol type="1">
+<li><strong>List</strong> all objects of a type, remembering the
+resourceVersion of the list.</li>
+<li><strong>Watch</strong> from that resourceVersion, applying each
+ADDED, MODIFIED and DELETED event to a local in-memory
+<strong>cache</strong> (an indexed store).</li>
+<li>If the watch breaks, <strong>resume</strong> from the last
+resourceVersion seen. If the server says that version is too old
+(<strong>410 Gone</strong>, because the history was compacted),
+<strong>relist</strong> from scratch.</li>
+<li>Periodic <strong>bookmark</strong> events from the server carry a
+fresh resourceVersion even when nothing changed, so a quiet watch can
+still resume from a recent point instead of falling off the end of the
+history.</li>
+</ol>
+<p>The controller then reads from its local cache, which costs nothing,
+and only writes go to the API server. <strong>Shared informers</strong>
+let all controllers in one process share a single watch and cache per
+resource type, which is why kube-controller-manager can run dozens of
+controllers without opening dozens of watches for pods.</p>
+<p>Events from the informer do not trigger work directly. They push a
+<strong>key</strong> (usually <code>namespace/name</code>) onto a
+<strong>work queue</strong>. The work queue has three properties worth
+copying in any event-driven system:</p>
+<ul>
+<li><strong>Deduplication.</strong> If the same key is added ten times
+before a worker picks it up, it is processed once.</li>
+<li><strong>No concurrent processing of the same key.</strong> A key
+being processed is not handed to a second worker; if it is re-added
+meanwhile, it is processed again afterwards.</li>
+<li><strong>Rate-limited retries.</strong> A failed key is re-queued
+with per-item exponential backoff, plus an overall rate limit, so a
+broken object doesn’t spin a worker at 100% and hammer the API
+server.</li>
+</ul>
+<p>Informers can also <strong>resync</strong>: periodically re-enqueue
+every object in the cache even if nothing changed. That is a safety net
+for controllers whose logic depends on things outside Kubernetes. Resync
+replays the local cache, not the server, so it doesn’t add API load. It
+just gives the reconcile loop another chance.</p>
+<h2 id="reconciliation-level-triggered-idempotent-restartable">5.
+Reconciliation: level-triggered, idempotent, restartable</h2>
+<p>A controller’s worker pops a key and calls
+<strong>Reconcile(key)</strong>. A good reconcile function looks the
+same in almost every controller:</p>
+<ol type="1">
+<li><strong>Observe.</strong> Read the object from the cache. If it’s
+gone, clean up anything that belongs to it and stop.</li>
+<li><strong>Diff.</strong> Compute what should exist given the spec, and
+compare it with what does exist (also read from caches).</li>
+<li><strong>Act.</strong> Create, update or delete child objects, or
+call an external API, to close the gap. Do the minimum.</li>
+<li><strong>Record.</strong> Write <code>status</code> (with
+<code>observedGeneration</code> and conditions) so humans and other
+controllers can see progress.</li>
+</ol>
+<p>The crucial property is that reconcile is
+<strong>level-triggered</strong>, not edge-triggered. It doesn’t ask
+“what event just happened?” but “given everything I can see now, what
+should I do?”. Kubernetes inherited this idea from Google’s Borg and
+Omega experience, and the reason is resilience: watches drop events,
+controllers crash, leaders change. An edge-triggered controller that
+misses the “pod deleted” event never recovers. A level-triggered
+controller that misses it just notices, on its next reconcile, that it
+has two pods when it wanted three.</p>
+<p>Level-triggered logic only works if reconcile is
+<strong>idempotent</strong>. Running it twice in a row must not create
+two of anything. In practice that means deterministic names for child
+objects, creating with “already exists” treated as success, and checking
+state before calling external systems (or using idempotency keys when
+you can’t).</p>
+<h3 id="how-a-deployment-becomes-containers">How a Deployment becomes
+containers</h3>
+<p>The chain of controllers for an ordinary Deployment shows the pattern
+composing:</p>
+<ul>
+<li>The <strong>Deployment controller</strong> sees a Deployment and
+ensures a <strong>ReplicaSet</strong> exists for the current pod
+template (and scales old ReplicaSets down during a rolling update).</li>
+<li>The <strong>ReplicaSet controller</strong> sees a ReplicaSet wanting
+3 replicas with 1 matching pod and creates 2 <strong>Pod</strong>
+objects with no node assigned.</li>
+<li>The <strong>scheduler</strong> sees unscheduled pods and writes a
+<strong>binding</strong> for each.</li>
+<li>The <strong>kubelet</strong> on each chosen node sees a pod bound to
+it, pulls images, starts containers, and updates pod status.</li>
+<li>The <strong>EndpointSlice controller</strong> sees ready pods
+matching a Service and updates endpoints, which kube-proxy and CoreDNS
+watch to route traffic.</li>
+</ul>
+<p>No component knows about the others. Delete one pod and only the
+ReplicaSet controller notices and creates a replacement.</p>
+<h3 id="owner-references-garbage-collection-and-finalizers">Owner
+references, garbage collection and finalizers</h3>
+<p>Children record their parent in <strong>ownerReferences</strong>. The
+<strong>garbage collector</strong> controller deletes objects whose
+owners are gone, so deleting a Deployment cascades to its ReplicaSets
+and pods without the Deployment controller doing it.</p>
+<p><strong>Finalizers</strong> let a controller block deletion until it
+has cleaned up something outside Kubernetes, such as a cloud load
+balancer or a database. Deleting an object with finalizers only sets
+<code>deletionTimestamp</code>. The responsible controller sees that,
+does its cleanup, and removes its finalizer, and only then does the
+object disappear. When the controller is gone or buggy, the object sits
+in <code>Terminating</code> forever, which is the most common reason
+people find themselves editing finalizers by hand. Removing a finalizer
+by hand skips the cleanup, so check what it was protecting first.</p>
+<h3 id="one-active-instance-leader-election">One active instance: leader
+election</h3>
+<p>Most controllers must not run twice at once, or two instances would
+fight. Controllers run several replicas for availability and use
+<strong>leader election</strong> on a <code>Lease</code> object: the
+leader renews the lease every few seconds, and if it stops, another
+replica takes over after the lease expires. The distributed locks
+reading covers why this is a lease rather than a lock and why a paused
+former leader can still issue a stale write; Kubernetes controllers
+mostly get away with it because their actions are idempotent and
+protected by resourceVersion checks.</p>
+<h2 id="the-scheduler">6. The scheduler</h2>
+<p>The scheduler is a controller whose reconcile is “find a node for
+this pod”. It keeps an active queue of pending pods, ordered by
+priority, and runs a <strong>scheduling cycle</strong> for one pod at a
+time:</p>
+<ol type="1">
+<li><strong>Filter.</strong> Remove nodes that can’t run the pod: not
+enough free CPU or memory requests, taints the pod doesn’t tolerate,
+node selectors and required affinity that don’t match, ports in use,
+volume topology.</li>
+<li><strong>Score.</strong> Rank the remaining feasible nodes with
+weighted plugins: spread pods across zones and nodes (topology spread),
+prefer nodes that already have the image, balance resource use, honour
+preferred affinity.</li>
+<li><strong>Reserve and bind.</strong> Pick the best, update the
+scheduler’s own cache as if the pod were already there (“assume”), and
+asynchronously write the binding through the API server. Assuming lets
+the next cycle start immediately instead of waiting for the write to
+round-trip.</li>
+</ol>
+<p>All of this is built on the <strong>scheduling framework</strong>, a
+set of extension points (PreFilter, Filter, PostFilter, PreScore, Score,
+Reserve, Permit, PreBind, Bind) where plugins live. The built-in
+behaviour is itself a set of plugins, so custom scheduling (gang
+scheduling for ML jobs, bin-packing for cost) is usually a plugin or a
+second scheduler rather than a fork.</p>
+<p>Two details matter at scale:</p>
+<ul>
+<li><strong>Scoring a subset.</strong> In a 5,000-node cluster, scoring
+every feasible node for every pod is wasteful. The scheduler stops
+filtering once it has found “enough” feasible nodes, controlled by
+<code>percentageOfNodesToScore</code>; by default it uses an adaptive
+percentage that shrinks as the cluster grows. You trade a slightly less
+optimal placement for much higher throughput.</li>
+<li><strong>Preemption.</strong> If no node fits a high-priority pod,
+the PostFilter step looks for lower-priority pods to evict to make room.
+Priority classes are therefore a real operational tool, and a missing
+one can make critical system pods wait behind batch jobs.</li>
+</ul>
+<p>The scheduler only decides placement based on
+<strong>requests</strong>, not actual usage. A node full of pods with
+tiny requests and large real usage looks empty to the scheduler. Getting
+requests roughly right is the single biggest lever on both reliability
+and cost.</p>
+<h2 id="kubelets-node-health-and-the-data-plane">7. Kubelets, node
+health and the data plane</h2>
+<p>Each kubelet watches pods bound to its node (a filtered watch, which
+is why consistent reads from cache helped so much). It talks to the
+container runtime through the CRI, mounts volumes, runs probes, and
+writes pod status back.</p>
+<p>Node health uses two signals. The kubelet updates its <strong>Node
+status</strong> when something changes or periodically, and renews a
+small <strong>Lease</strong> object in the <code>kube-node-lease</code>
+namespace every few seconds. Leases are cheap to write, which keeps
+heartbeat traffic off the large Node objects. The <strong>node lifecycle
+controller</strong> watches those leases; if one isn’t renewed for a
+grace period, the node is marked <code>NotReady</code> or
+<code>Unknown</code> and tainted, and pods on it become eligible for
+eviction after their toleration period (300 seconds by default for the
+standard not-ready and unreachable taints). That delay is deliberate: a
+short network blip should not trigger a cluster-wide rescheduling
+storm.</p>
+<p>Here is the architectural point that matters most for outages. Once
+pods are running, the <strong>data plane</strong> (containers, the
+node’s networking rules, the kernel) does not need the control plane to
+keep serving traffic. If the API server disappears, running pods keep
+running, kube-proxy keeps its last rules, and requests keep flowing.
+What stops is <strong>change</strong>: no new pods, no rescheduling of
+failed ones, no scaling, no endpoint updates. AWS calls this property
+<strong>static stability</strong>, and it’s covered in the cell-based
+architecture reading.</p>
+<p>The catch is any data-plane path that <strong>quietly depends on the
+control plane</strong>. Cluster DNS is the usual one: CoreDNS answers
+service names from data it watches through the API server. If CoreDNS
+restarts while the API server is down, or its caches expire and it can’t
+refresh, service discovery fails for everything, even though the pods
+themselves are healthy. Admission webhooks for pod creation, secrets
+fetched at start-up, and autoscalers are other examples. Keep a list of
+them for your clusters.</p>
+<h2 id="protecting-the-api-server">8. Protecting the API server</h2>
+<p>Because every component shares the API server, one misbehaving client
+can starve the rest. Kubernetes has layers of defence:</p>
+<ul>
+<li><strong>Client-side rate limits.</strong> client-go applies a
+default QPS and burst limit per client, and well-behaved controllers
+read from informer caches instead of the server.</li>
+<li><strong>Pagination and streaming lists</strong> to bound memory for
+large reads (section 3).</li>
+<li><strong>API Priority and Fairness (APF)</strong>, GA since
+Kubernetes 1.29. Each request is classified by a
+<strong>FlowSchema</strong> (based on user, group, verb and resource)
+into a <strong>priority level</strong> with a share of the server’s
+concurrency. Within a priority level, requests are split into
+<strong>flows</strong> (for example per user or per namespace), and
+<strong>shuffle sharding</strong> assigns each flow to a few queues so
+one noisy flow can’t fill every queue. Expensive requests occupy more
+than one <strong>seat</strong>: a LIST that touches many objects counts
+as more work than a GET. The default configuration puts leader election
+and node heartbeats in high-priority levels with guaranteed capacity,
+and lumps unknown workloads into lower ones. The same shuffle-sharding
+idea appears in the cell-based architecture reading.</li>
+</ul>
+<p>APF protects CPU and concurrency well. As the API streaming post
+itself points out, it protects <strong>memory</strong> less well,
+because a single large LIST can allocate a lot regardless of how many
+seats it holds. That is why the streaming and consistent-cache work
+matters.</p>
+<p>When you write a controller or a DaemonSet that talks to the API
+server, assume you are a guest:</p>
+<ul>
+<li>Use <strong>shared informers</strong> and read from the cache. Never
+poll with LIST.</li>
+<li>Use <strong>field and label selectors</strong> to watch only what
+you need, especially from per-node agents.</li>
+<li><strong>Rate-limit and back off</strong> on errors; a retry storm
+from a DaemonSet on 5,000 nodes is a denial-of-service attack.</li>
+<li>Avoid <strong>per-node work that scales with cluster size</strong>.
+A DaemonSet that lists all pods from every node creates load
+proportional to nodes times pods, which is quadratic.</li>
+<li>Give your service account its own <strong>FlowSchema</strong> so its
+traffic can be throttled without affecting system components.</li>
+</ul>
+<h2 id="case-study-openai-11-december-2024">9. Case study: OpenAI, 11
+December 2024</h2>
+<p>On 11 December 2024 OpenAI’s API, ChatGPT and Sora were badly
+degraded or unavailable for about four hours, from 3:16 PM to 7:38 PM
+Pacific time. OpenAI’s public write-up is short and very instructive,
+because the trigger was an attempt to improve observability.</p>
+<p><strong>What happened.</strong> A new telemetry service was deployed
+to collect detailed Kubernetes control-plane metrics. Its configuration
+caused <strong>every node</strong> in each cluster to run
+resource-intensive Kubernetes API operations whose cost <strong>grew
+with cluster size</strong>. That is the per-node, cluster-sized pattern
+from section 8. In clusters with thousands of nodes, the combined load
+overwhelmed the API servers, and the control plane in most large
+clusters went down.</p>
+<p><strong>Why the data plane fell too.</strong> The workloads
+themselves did not need the control plane, but <strong>DNS-based service
+discovery did</strong>. Node-level DNS caching hid the problem for about
+<strong>20 minutes</strong>; then cached records expired, services began
+failing to find each other, and the flood of cache misses added more
+load. The delay also meant the rollout to all clusters (applied between
+2:51 and 3:20 PM) was nearly finished before the impact was obvious.</p>
+<p><strong>Why it took hours.</strong> OpenAI detected the problem
+within minutes. Fixing it meant deleting the telemetry service, and
+deleting anything requires the API server, which was overloaded.
+Engineers had to reduce load first: scaling clusters down,
+<strong>blocking network access to the Kubernetes admin APIs</strong> to
+stop new expensive requests, and scaling up the API servers. Only then
+could they remove the service. Recovery was slowed further when many
+services tried to download resources at once as clusters came back, a
+thundering herd at start-up.</p>
+<p><strong>Why testing missed it.</strong> The load only became
+dangerous in the largest clusters, and staging didn’t reproduce that
+scale. Pre-deployment checks watched CPU and memory of the new service,
+not the <strong>API server load</strong> it created.</p>
+<p><strong>What they changed.</strong> Phased rollouts for
+infrastructure changes with control-plane health monitoring;
+fault-injection tests, including running the data plane without the
+control plane for longer; <strong>break-glass access</strong> to the API
+servers under any load; decoupling service discovery from Kubernetes
+DNS; and rate-limiting cluster start-up plus regular exercises replacing
+whole clusters.</p>
+<p>Read against the earlier sections, each lesson maps onto the
+architecture:</p>
+<ul>
+<li>The API server is a <strong>shared dependency</strong>. Load tests
+for anything that talks to it must measure API server cost, at
+production cluster size.</li>
+<li>Per-node agents must avoid work that grows with cluster size and
+should use filtered informers.</li>
+<li>The data plane is only statically stable if you <strong>audit hidden
+dependencies</strong> like DNS.</li>
+<li>You need a <strong>way in</strong> when the front door is jammed:
+break-glass credentials in a high-priority FlowSchema, out-of-band
+access, or the ability to shed load at the network.</li>
+<li>Configuration and infrastructure changes deserve the same staged
+rollout as code (see the config-changes and progressive-delivery
+readings).</li>
+</ul>
+<h2 id="scale-limits-and-operating-notes">10. Scale limits and operating
+notes</h2>
+<p>The upstream “considerations for large clusters” page describes the
+envelope Kubernetes is tested for: up to <strong>5,000 nodes</strong>,
+no more than <strong>110 pods per node</strong>, no more than
+<strong>150,000 total pods</strong>, and no more than <strong>300,000
+total containers</strong>. Managed providers publish their own,
+sometimes higher, limits for their tuned control planes. Most
+organisations hit other limits first: the number of objects of a given
+type, the size of a single object (etcd’s default request size limit is
+about 1.5 MiB, which is why huge ConfigMaps and CRDs fail), and API
+request rates from their own controllers.</p>
+<p>Operational habits that pay off:</p>
+<ul>
+<li><strong>Watch the control plane like a production service.</strong>
+API server request latency by verb and resource, APF rejected and queued
+requests, inflight requests, etcd fsync and commit latency, database
+size, and leader changes.</li>
+<li><strong>Count your clients.</strong> Know which service accounts
+generate the most API load (APF metrics and audit logs both help). New
+operators are the usual suspects.</li>
+<li><strong>Treat CRDs as schema.</strong> Every CRD adds a resource to
+watch and store. Objects that change every few seconds (metrics,
+heartbeats) belong somewhere else.</li>
+<li><strong>Keep webhooks boring.</strong> Narrow selectors, short
+timeouts, high availability, and system namespaces excluded.</li>
+<li><strong>Plan for whole-cluster loss.</strong> Many teams now run
+several smaller clusters instead of one huge one, both to stay well
+inside the limits and to make a control-plane failure a partial outage
+(the cell idea again).</li>
+</ul>
+<h2 id="using-the-pattern-outside-kubernetes">11. Using the pattern
+outside Kubernetes</h2>
+<p>The control-plane pattern works well beyond container scheduling.
+Database-as-a-service platforms, tenant provisioning, DNS and
+certificate management, and feature-flag rollouts all fit “store desired
+state, run loops that converge”. If you build one, borrow the parts that
+made Kubernetes work:</p>
+<ul>
+<li>One <strong>strongly consistent store</strong> with a revision
+number and a change feed; small objects only.</li>
+<li>One <strong>API layer</strong> that validates, authorises and
+versions writes, with optimistic concurrency on a version field.</li>
+<li><strong>Spec and status</strong> separated, with
+<code>observedGeneration</code> so you can tell whether status reflects
+the latest spec.</li>
+<li><strong>Informer-style caches</strong>: list once, watch from a
+revision, resume, relist when told the history is gone.</li>
+<li><strong>Work queues</strong> with deduplication, per-key
+serialisation and backoff.</li>
+<li><strong>Level-triggered, idempotent reconcile</strong> functions,
+plus periodic resync as a safety net.</li>
+<li><strong>Ownership and finalizers</strong> for cleanup, and leases
+for single-active controllers.</li>
+<li><strong>Fairness and priority</strong> at the API layer before you
+need them.</li>
+<li>A data plane that keeps working when the control plane doesn’t, with
+its hidden dependencies written down.</li>
+</ul>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>Kubernetes is a declarative system: objects carry a spec and a
+status, and independent controllers continuously drive status toward
+spec. Components coordinate through shared state in the API server,
+never by calling each other.</li>
+<li>etcd’s revisions and watch stream are the foundation:
+resourceVersion is the revision, watches resume from it, and a compacted
+history means a 410 and a relist.</li>
+<li>The API server is the single front door. It runs authn, authz,
+admission (watch out for webhooks), validation and optimistic
+concurrency, and serves watches from a cache. Since 1.31, consistent
+reads can be served from that cache too.</li>
+<li>Informers (list, then watch, cache locally) plus work queues
+(dedupe, per-key serialisation, backoff) make controllers cheap for the
+API server. LIST is the expensive verb.</li>
+<li>Reconcile is level-triggered and idempotent, so missed events,
+crashes and leader changes heal themselves. Owner references, garbage
+collection, finalizers and lease-based leader election complete the
+toolkit.</li>
+<li>The scheduler filters and scores nodes using requests, not usage,
+and samples nodes at scale.</li>
+<li>The data plane is statically stable only if nothing in it,
+especially DNS, depends on the control plane. OpenAI’s December 2024
+outage combined a per-node agent with cluster-sized API load and a
+hidden DNS dependency, and recovery needed access to the very API
+servers that were overloaded.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Your team is writing an operator that provisions a managed database
+for each <code>Database</code> custom resource. Sketch its reconcile
+function. Where do you need idempotency keys, what goes in status, and
+what does the finalizer protect?</li>
+<li>A DaemonSet on every node needs to know about Services in the
+cluster. How would you design its API usage so that load doesn’t grow
+with nodes times services? What would you measure in a load test?</li>
+<li>Why does Kubernetes default LIST to strongly consistent reads, when
+most controllers are happy with an eventually consistent cache? What
+could go wrong if the kubelet read a stale pod list after a
+restart?</li>
+<li>If your production cluster’s API server became unavailable right
+now, what would keep working and what would break within 5 minutes, 30
+minutes and 4 hours? Which dependencies would you have to look up to
+answer that?</li>
+<li>Where else in your systems could a “desired state plus reconcile
+loop” replace an imperative workflow or a cron job, and what would you
+need for the consistent store and change feed?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>OpenAI status page, public incident write-up for the 11 December
+2024 outage.
+https://status.openai.com/incidents/ctrsv3lwd797/write-up</li>
+<li>Kubernetes blog, “Kubernetes 1.31: Consistent Reads from Cache
+(beta)”, 15 August 2024, and KEP-2340.
+https://kubernetes.io/blog/2024/08/15/consistent-read-from-cache-beta/</li>
+<li>Kubernetes blog, “Enhancing Kubernetes API Server Efficiency with
+API Streaming”, 17 December 2024, and KEP-3157.
+https://kubernetes.io/blog/2024/12/17/kube-apiserver-api-streaming/</li>
+<li>Kubernetes documentation: “Considerations for large clusters”, “API
+Priority and Fairness”, “Controllers”, “Garbage Collection”,
+“Finalizers”, “Server-Side Apply”, “Scheduling Framework”, “Node
+heartbeats”, “Leases”, “Dynamic Admission Control”.
+https://kubernetes.io/docs/</li>
+<li>KEP-1040, “Priority and Fairness for API Server Requests”.</li>
+<li>etcd documentation: data model, revisions and watch, system limits
+and quotas, maintenance (compaction and defragmentation).
+https://etcd.io/docs/</li>
+<li>client-go: informers, reflectors and work queues
+(k8s.io/client-go/tools/cache and util/workqueue); Kubebuilder book on
+controllers and reconcile.</li>
+<li>Brendan Burns, Brian Grant, David Oppenheimer, Eric Brewer, John
+Wilkes, “Borg, Omega, and Kubernetes”, ACM Queue, 2016.</li>
+<li>Abhishek Verma et al., “Large-scale cluster management at Google
+with Borg”, EuroSys 2015.</li>
+<li>AWS Builders’ Library, “Static stability using Availability
+Zones”.</li>
+</ul>
+<p><em>Verification note: the OpenAI incident timeline, cause,
+remediation and follow-ups were checked against OpenAI’s write-up today,
+as were the problem statements and the 1.31 beta status of consistent
+reads from cache and the API streaming post’s 16-informer test. The
+other version numbers (WatchList alpha in 1.27, APF GA in 1.29,
+server-side apply GA in 1.22), the scale limits (5,000 nodes, 110 pods
+per node, 150,000 pods, 300,000 containers), etcd’s 2 GB default and 8
+GB suggested quota and ~1.5 MiB request limit, the 300-second default
+eviction toleration, and the descriptions of client-go internals and
+scheduler extension points come from memory of the docs. They are well
+established but should be confirmed against the docs for your Kubernetes
+version.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/infrastructure.html">Infrastructure</a><a class="chip" href="/topics/distributed-systems.html">Distributed Systems</a></div>
+          <div class="daynav"><a href="/reading/crdts-local-first.html"><div class="kicker">← Older · Dec 9</div><div class="t">CRDTs and local-first software: merging edits without a referee</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>

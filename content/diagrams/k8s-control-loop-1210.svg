@@ -1,0 +1,44 @@
+<svg viewBox="0 0 760 372" role="img" aria-label="The Kubernetes control plane: etcd stores state, the API server is its only client and serves watches from a cache, and controllers, the scheduler and kubelets watch for changes and write back, each running an observe, diff, act loop" font-size="13"><defs><marker id="kc1210" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">The Kubernetes control plane is a hub of watches and loops</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Only the API server talks to etcd. Everything else watches the API server and writes back through it.</text>
+<rect x="24" y="110" width="160" height="68" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect>
+<text x="104" y="136" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">etcd</text>
+<text x="104" y="158" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Raft, revisions, watch</text>
+<line x1="186" y1="132" x2="246" y2="132" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#kc1210)"></line>
+<text x="216" y="125" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">events</text>
+<line x1="246" y1="158" x2="186" y2="158" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#kc1210)"></line>
+<text x="216" y="174" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">writes</text>
+<rect x="250" y="70" width="230" height="148" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect>
+<text x="365" y="94" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">kube-apiserver</text>
+<text x="365" y="122" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">authn, authz, admission</text>
+<text x="365" y="146" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">API Priority and Fairness</text>
+<text x="365" y="170" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">watch cache per resource</text>
+<text x="365" y="194" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">stateless, scale it out</text>
+<line x1="484" y1="92" x2="536" y2="92" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-start="url(#kc1210)" marker-end="url(#kc1210)"></line>
+<line x1="484" y1="144" x2="536" y2="144" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-start="url(#kc1210)" marker-end="url(#kc1210)"></line>
+<line x1="484" y1="196" x2="536" y2="196" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-start="url(#kc1210)" marker-end="url(#kc1210)"></line>
+<rect x="540" y="70" width="196" height="44" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="638" y="88" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">Controllers</text>
+<text x="638" y="105" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">informer cache + work queue</text>
+<rect x="540" y="122" width="196" height="44" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="638" y="140" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">Scheduler</text>
+<text x="638" y="157" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">binds pending pods to nodes</text>
+<rect x="540" y="174" width="196" height="44" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="638" y="192" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">kubelet (one per node)</text>
+<text x="638" y="209" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">runs and reports its pods</text>
+<text x="24" y="246" font-size="11.5" fill="var(--cds-text-secondary)">Inside every controller, the same loop runs. If it crashes, it restarts from whatever state it sees now.</text>
+<rect x="24" y="262" width="160" height="40" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="104" y="286" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">1  Observe (cache)</text>
+<line x1="186" y1="282" x2="208" y2="282" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#kc1210)"></line>
+<rect x="212" y="262" width="160" height="40" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="292" y="286" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">2  Diff spec vs status</text>
+<line x1="374" y1="282" x2="396" y2="282" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#kc1210)"></line>
+<rect x="400" y="262" width="160" height="40" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="480" y="286" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">3  Act (create/patch)</text>
+<line x1="562" y1="282" x2="584" y2="282" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#kc1210)"></line>
+<rect x="588" y="262" width="148" height="40" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="662" y="286" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">4  Write status</text>
+<path d="M662,304 L662,320 L104,320 L104,306" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#kc1210)"></path>
+<text x="383" y="334" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">repeat on every change, and on a timer</text>
+<text x="24" y="360" font-size="11.5" fill="var(--cds-text-secondary)">Level-triggered: act on the state you can see now, not on the events you might have missed.</text>
+</svg>
