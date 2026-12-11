@@ -1,0 +1,676 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sagas and durable execution: transactions that span services · The Daily Commit</title>
+  <meta name="description" content="How to keep a business operation consistent when it touches several services that each own their own database. Covers why one ACID transaction no longer fits, two-phase commit and why it blocks, the original 1987 saga idea, compensating transactions, compensable, pivot and retryable steps, the isolation anomalies sagas allow and the countermeasures (semantic locks, commutative updates, rereads), choreography versus orchestration, the plumbing every step needs (outbox, idempotency keys, timeouts with unknown outcomes, reservations), and durable execution engines such as Temporal and AWS Step Functions, including replay, determinism, history limits and versioning.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Sagas and durable execution: transactions that span services</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>20 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#the-problem-one-business-operation-many-owners">The problem:
+one business operation, many owners</a><a href="#two-phase-commit-and-why-it-blocks">Two-phase commit and why
+it blocks</a><a href="#sagas-the-1987-idea">Sagas: the 1987 idea</a><a href="#designing-the-steps-compensable-pivot-retryable">Designing
+the steps: compensable, pivot, retryable</a><a href="#the-missing-i-anomalies-and-countermeasures">The missing I:
+anomalies and countermeasures</a><a href="#coordination-choreography-or-orchestration">Coordination:
+choreography or orchestration</a><a href="#the-plumbing-every-step-needs">The plumbing every step
+needs</a><a href="#durable-execution-sagas-as-ordinary-code">Durable execution:
+sagas as ordinary code</a><a href="#operating-sagas-in-production">Operating sagas in
+production</a><a href="#choosing-an-approach">Choosing an approach</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 20 min left</div>
+      </nav>
+      <article class="article" data-slug="sagas-durable-execution" data-minutes="20">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/distributed-systems.html">Distributed Systems</a> · December 11, 2026 · 20 min</div>
+        <h1>Sagas and durable execution: transactions that span services</h1>
+        <p class="dek">How to keep a business operation consistent when it touches several services that each own their own database. Covers why one ACID transaction no longer fits, two-phase commit and why it blocks, the original 1987 saga idea, compensating transactions, compensable, pivot and retryable steps, the isolation anomalies sagas allow and the countermeasures (semantic locks, commutative updates, rereads), choreography versus orchestration, the plumbing every step needs (outbox, idempotency keys, timeouts with unknown outcomes, reservations), and durable execution engines such as Temporal and AWS Step Functions, including replay, determinism, history limits and versioning.</p>
+<p>Inside one database, “take the money and create the order” is easy:
+open a transaction, do both, commit, and the database guarantees that
+either both happen or neither does. Split the system into an order
+service, an inventory service and a payment service, each with its own
+database (or worse, a third-party payment API), and that guarantee is
+gone. A crash between “charge the card” and “mark the order paid” leaves
+a customer charged for nothing. Teams usually discover this the hard
+way, in a support ticket, and then reach for one of two families of
+answers. The first is <strong>distributed transactions</strong> such as
+two-phase commit, which try to keep the all-or-nothing promise across
+systems and pay for it with blocking. The second is
+<strong>sagas</strong>, which give up on atomic commit and instead run a
+sequence of local transactions with explicit undo steps. Sagas are now
+the default in service-oriented systems, and a newer generation of
+<strong>durable execution</strong> engines (Temporal, AWS Step Functions
+and others) exists largely to make writing them less painful. This
+reading covers both, with an emphasis on the design decisions that
+decide whether a saga is correct.</p>
+<h2 id="the-problem-one-business-operation-many-owners">1. The problem:
+one business operation, many owners</h2>
+<p>Take a checkout flow:</p>
+<ol type="1">
+<li>Create an order.</li>
+<li>Reserve the items in inventory.</li>
+<li>Charge the customer’s card.</li>
+<li>Mark the order approved and trigger shipping.</li>
+</ol>
+<p>In a monolith with one database these are four statements in one
+transaction. In a service architecture they are four writes in four
+places, and any of the following can happen:</p>
+<ul>
+<li>A service crashes halfway through its part.</li>
+<li>The network drops a request or, worse, drops the
+<strong>response</strong>, so the caller doesn’t know whether the action
+happened.</li>
+<li>One step fails for a business reason (the card is declined, the item
+is out of stock) after earlier steps succeeded.</li>
+<li>Two checkouts for the last unit of an item run at the same
+time.</li>
+</ul>
+<p>What you want is something like ACID across services. What you can
+actually get depends on whether every participant can take part in a
+shared commit protocol. Third-party APIs (Stripe, a shipping carrier, an
+email provider) cannot, and many internal services shouldn’t, which is
+why sagas dominate.</p>
+<h2 id="two-phase-commit-and-why-it-blocks">2. Two-phase commit and why
+it blocks</h2>
+<p><strong>Two-phase commit (2PC)</strong> is the classic way to make
+several resource managers commit atomically. A
+<strong>coordinator</strong> runs the protocol:</p>
+<ol type="1">
+<li><strong>Prepare.</strong> The coordinator asks every participant
+“can you commit?”. Each participant does all the work, writes it durably
+along with a “prepared” record, holds its locks, and votes yes or no.
+Once a participant votes yes, it has given up the right to abort on its
+own.</li>
+<li><strong>Commit or abort.</strong> If every vote is yes, the
+coordinator durably records “commit” and tells everyone to commit. If
+any vote is no (or times out), it tells everyone to abort.</li>
+</ol>
+<p>The protocol is correct, and it’s used widely <strong>inside</strong>
+systems: distributed databases such as Spanner and CockroachDB use 2PC
+across shards (with consensus-replicated participants, so a
+“participant” is itself highly available), and Kafka transactions use a
+two-phase protocol with a transaction coordinator to commit writes to
+several partitions atomically. The XA standard lets an application
+server coordinate 2PC across different databases and message
+brokers.</p>
+<p>The trouble is the window between the two phases. A participant that
+has voted yes is <strong>in doubt</strong>: it can’t commit (maybe
+someone else voted no) and can’t abort (maybe the coordinator already
+decided commit). If the coordinator crashes at that moment, in-doubt
+participants must wait, holding locks, until it comes back. That is the
+famous <strong>blocking</strong> problem. In a system of independent
+services, it means one service’s outage freezes rows in everyone else’s
+database. 2PC also adds round trips to every transaction and requires
+every participant to speak the protocol, which external APIs don’t.
+Three-phase commit tries to remove blocking but relies on timing
+assumptions that real networks violate, so it is rarely used in
+practice.</p>
+<p>The practical rule: use distributed transactions when all the data
+lives inside one system designed for them (a distributed SQL database, a
+Kafka cluster). Across independently owned services, especially ones you
+don’t control, use sagas.</p>
+<h2 id="sagas-the-1987-idea">3. Sagas: the 1987 idea</h2>
+<p>The term comes from Hector Garcia-Molina and Kenneth Salem’s 1987
+SIGMOD paper “Sagas”. Their problem was not microservices but
+<strong>long-lived transactions</strong> inside one database: a
+transaction that runs for hours (say, end-of-month processing) holds
+locks for hours and blocks everyone else. Their proposal was to split
+such a transaction into a sequence of shorter transactions T1, T2, …,
+Tn, each of which commits on its own, and to pair each Ti with a
+<strong>compensating transaction</strong> Ci that semantically undoes
+it. The system guarantees that either the whole sequence T1…Tn runs, or
+some prefix T1…Tj runs followed by Cj…C1.</p>
+<p>Three things in that definition carry over directly to services:</p>
+<ul>
+<li><strong>Each step commits locally.</strong> There are no cross-step
+locks. Other transactions can see the intermediate state.</li>
+<li><strong>Undo is semantic, not physical.</strong> C2 doesn’t restore
+old bytes; it performs a new business action that cancels T2’s effect,
+such as “release the reservation” or “refund the charge”. The world may
+have moved on in between, so the compensation has to make sense in the
+current state.</li>
+<li><strong>The guarantee is about completion, not isolation.</strong> A
+saga gives you atomicity in the sense of “eventually all or nothing
+(semantically)”, consistency if every step preserves invariants, and
+durability. It does <strong>not</strong> give you isolation. That
+missing I causes most saga bugs and gets its own section below.</li>
+</ul>
+<p>The diagram shows the shape for the checkout example:</p>
+<figure class="diagram"><svg viewBox="0 0 760 334" role="img" aria-label="An order saga: create order, reserve stock, charge card, approve order. If charging the card fails, compensations release the stock and reject the order. After the charge succeeds, the remaining step is retried until it completes" font-size="13"><defs><marker id="sg1211" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">A saga: local transactions forward, compensations backward</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Order checkout across three services. Each step commits on its own; there is no global rollback.</text>
+<text x="104" y="84" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">compensable</text>
+<text x="288" y="84" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">compensable</text>
+<text x="472" y="84" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">pivot</text>
+<text x="656" y="84" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">retryable</text>
+<rect x="24" y="94" width="160" height="52" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect>
+<text x="104" y="115" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">T1 Create order</text>
+<text x="104" y="134" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">status = PENDING</text>
+<line x1="186" y1="120" x2="204" y2="120" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sg1211)"></line>
+<rect x="208" y="94" width="160" height="52" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect>
+<text x="288" y="115" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">T2 Reserve stock</text>
+<text x="288" y="134" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">inventory service</text>
+<line x1="370" y1="120" x2="388" y2="120" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sg1211)"></line>
+<rect x="392" y="94" width="160" height="52" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-2)" stroke-width="1.6"></rect>
+<text x="472" y="115" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">T3 Charge card</text>
+<text x="472" y="134" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">payment service</text>
+<line x1="554" y1="120" x2="572" y2="120" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sg1211)"></line>
+<rect x="576" y="94" width="160" height="52" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="656" y="115" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">T4 Approve order</text>
+<text x="656" y="134" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">status = APPROVED</text>
+<line x1="452" y1="148" x2="372" y2="210" stroke="var(--cds-chart-axis)" stroke-width="1.4" stroke-dasharray="5 3" marker-end="url(#sg1211)"></line>
+<text x="440" y="186" font-size="11" fill="var(--cds-text-primary)">card declined</text>
+<rect x="208" y="212" width="160" height="52" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="288" y="233" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">C2 Release stock</text>
+<text x="288" y="252" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">undoes T2</text>
+<line x1="206" y1="238" x2="188" y2="238" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sg1211)"></line>
+<rect x="24" y="212" width="160" height="52" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="104" y="233" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">C1 Reject order</text>
+<text x="104" y="252" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">status = REJECTED</text>
+<text x="576" y="226" font-size="11" fill="var(--cds-text-secondary)">Once T3 succeeds there is</text>
+<text x="576" y="242" font-size="11" fill="var(--cds-text-secondary)">no going back: T4 is retried</text>
+<text x="576" y="258" font-size="11" fill="var(--cds-text-secondary)">until it commits.</text>
+<text x="24" y="298" font-size="11.5" fill="var(--cds-text-secondary)">Each box is a local ACID transaction in one service. Other requests can see PENDING in between (no isolation),</text>
+<text x="24" y="318" font-size="11.5" fill="var(--cds-text-secondary)">so the status acts as a semantic lock, and every step and compensation must be safe to run twice.</text>
+</svg></figure>
+<h2 id="designing-the-steps-compensable-pivot-retryable">4. Designing
+the steps: compensable, pivot, retryable</h2>
+<p>The most important design decision in a saga is the
+<strong>order</strong> of its steps, because not every step can be
+undone. Microsoft’s saga pattern guidance (following Chris Richardson’s
+work) names three kinds of step:</p>
+<ul>
+<li><strong>Compensable</strong> steps can be undone by a compensating
+transaction. Creating a pending order, reserving inventory, placing a
+hold on a card.</li>
+<li>The <strong>pivot</strong> is the point of no return. Once it
+succeeds, the saga must run to completion; if it fails, the saga
+compensates everything before it. Often it is the step that can’t be
+undone, or is expensive to undo, such as capturing a payment or calling
+a partner whose API has no cancel.</li>
+<li><strong>Retryable</strong> steps come after the pivot. They must be
+idempotent and are retried until they succeed, because there is no
+longer any option to back out. Marking the order approved, sending the
+confirmation email, enqueueing the shipment.</li>
+</ul>
+<p>That structure tells you how to order steps:</p>
+<ul>
+<li><strong>Put steps that are likely to fail for business reasons
+early</strong>, while everything before them is still compensable.
+Checking stock and placing a card authorisation before anything
+irreversible avoids most compensations.</li>
+<li><strong>Put the irreversible step as late as possible</strong>, as
+the pivot.</li>
+<li><strong>Make everything after the pivot unable to fail
+permanently.</strong> If a post-pivot step can legitimately be rejected
+(say, the shipping carrier refuses the address), it isn’t really
+retryable, and you need to rethink the order or design a business-level
+remedy.</li>
+</ul>
+<p>Compensations have their own rules:</p>
+<ul>
+<li>A compensation <strong>must eventually succeed</strong>. If “refund”
+fails, retry it. A saga that can get stuck halfway through compensating
+is the worst outcome, so compensations should be idempotent and
+retryable, and you need an alert and a manual path when one keeps
+failing.</li>
+<li>Some actions <strong>can’t be compensated</strong> in the technical
+sense. You can’t unsend an email or unship a parcel. The compensation
+becomes a business process: send a correction, issue a credit, ask the
+carrier to return it. Model that honestly rather than pretending the
+step is reversible.</li>
+<li>A compensation should handle the case where <strong>the original
+step never actually happened</strong>. If T2 timed out, you don’t know
+whether the reservation exists, so “release reservation 123” must
+succeed even if there is nothing to release.</li>
+</ul>
+<p>Many real flows use a <strong>reservation</strong> pattern to make
+early steps cheap to compensate: a step creates a tentative state with
+an expiry (a card authorisation that lapses, an inventory hold that
+times out after 15 minutes), and a later step confirms it. This is
+sometimes called <strong>try-confirm-cancel (TCC)</strong>. Reservations
+double as a safety net: if the saga dies and nobody compensates, the
+hold expires on its own.</p>
+<h2 id="the-missing-i-anomalies-and-countermeasures">5. The missing I:
+anomalies and countermeasures</h2>
+<p>Because each step commits independently, other requests can observe
+and act on a saga’s intermediate state. The anomalies are the same ones
+weak database isolation allows:</p>
+<ul>
+<li><strong>Lost updates.</strong> Saga A reads a value, saga B
+overwrites it, and A writes back based on its stale read.</li>
+<li><strong>Dirty reads.</strong> A request reads a change made by a
+saga that later compensates it. A customer sees “reserved” stock that is
+released a second later, or another saga relies on a credit that is
+about to be reversed.</li>
+<li><strong>Fuzzy (non-repeatable) reads.</strong> Two steps of the same
+saga read the same data and see different values because something
+changed in between.</li>
+</ul>
+<p>You can’t make these go away entirely without global locks, so sagas
+use application-level <strong>countermeasures</strong>. Microsoft’s
+guidance lists them clearly:</p>
+<ul>
+<li><strong>Semantic lock.</strong> Mark records touched by an in-flight
+saga with a state such as <code>PENDING</code> or
+<code>APPROVAL_PENDING</code>. Other operations treat that as “in
+progress” and either wait, fail, or proceed with care. In the diagram,
+the order’s status is a semantic lock: nobody should ship or refund an
+order that is still pending.</li>
+<li><strong>Commutative updates.</strong> Design operations so their
+order doesn’t matter, such as <code>balance = balance + 10</code> rather
+than <code>balance = 110</code>. Then concurrent sagas can’t lose each
+other’s updates.</li>
+<li><strong>Pessimistic view.</strong> Reorder steps to reduce the
+damage from dirty reads, for example by putting the step that increases
+available credit in a retryable phase after the pivot, so nobody can
+read a credit increase that later gets compensated away.</li>
+<li><strong>Reread value.</strong> Before updating, re-read the data and
+check it hasn’t changed since the saga last read it (optimistic
+concurrency, often with a version column). If it has, abort or restart
+the saga.</li>
+<li><strong>Version file.</strong> Record operations on an entity so
+out-of-order operations can be reordered, for example a cancel that
+arrives before the create it cancels.</li>
+<li><strong>Risk-based concurrency.</strong> Use a saga for low-risk
+operations and something stronger (a real transaction inside one
+service, or a single owner for the data) for high-risk ones.</li>
+</ul>
+<p>A useful exercise when reviewing a saga design is to go step by step
+and ask: “If another request reads this record right now, what does it
+see, and what will it do with it?” Most of the bugs fall out of that
+question.</p>
+<h2 id="coordination-choreography-or-orchestration">6. Coordination:
+choreography or orchestration</h2>
+<p>Something has to decide what happens next. There are two styles.</p>
+<p><strong>Choreography.</strong> There’s no central coordinator. Each
+service listens for events and reacts. The order service emits
+<code>OrderCreated</code>; the inventory service reserves stock and
+emits <code>StockReserved</code>; the payment service charges the card
+and emits <code>PaymentCompleted</code> or <code>PaymentFailed</code>;
+the inventory service listens for <code>PaymentFailed</code> and
+releases stock; and so on.</p>
+<ul>
+<li>Good: loose coupling, no extra component, natural fit if you already
+have an event bus.</li>
+<li>Bad: the flow exists only as an emergent property of many
+subscriptions. Nobody can point at the code that says “this is
+checkout”. Adding a step means changing several services, it’s easy to
+create cycles, and answering “where is order 123 stuck?” means
+correlating events across services.</li>
+</ul>
+<p><strong>Orchestration.</strong> A single
+<strong>orchestrator</strong> owns the saga. It sends commands to each
+participant (“reserve stock for order 123”), waits for replies, records
+progress, and decides the next step or the compensation.</p>
+<ul>
+<li>Good: the whole flow is in one place, readable and testable.
+Participants stay simple, they just handle commands. Status and stuck
+sagas are easy to query. No cyclic dependencies between
+participants.</li>
+<li>Bad: one more component to run and keep available, and a risk of
+putting too much business logic in it.</li>
+</ul>
+<p>The usual advice, which matches experience, is that choreography is
+fine for two or three steps owned by one team, and orchestration wins as
+soon as the flow is long, involves compensations, or crosses team
+boundaries. Many systems mix them: events between bounded contexts,
+orchestration inside one.</p>
+<h2 id="the-plumbing-every-step-needs">7. The plumbing every step
+needs</h2>
+<p>Whichever style you choose, each step has to solve the same
+reliability problems. Getting these right matters more than the choice
+of framework.</p>
+<h3 id="atomically-update-state-and-send-the-message">Atomically update
+state and send the message</h3>
+<p>A step usually does two things: change its own database and tell the
+next participant. If it commits the database change and crashes before
+publishing, the saga stalls. If it publishes first and then fails to
+commit, the next step acts on something that didn’t happen. The standard
+fix is the <strong>transactional outbox</strong>: write the outgoing
+message into an outbox table in the same local transaction as the state
+change, and have a separate relay (a poller or change data capture)
+publish it. The exactly-once and webhooks readings cover the outbox in
+detail; for sagas, the point is that <strong>every step is “local
+transaction plus outbox”</strong>.</p>
+<h3 id="expect-duplicates-idempotent-steps-and-compensations">Expect
+duplicates: idempotent steps and compensations</h3>
+<p>Messages are delivered at least once, and orchestrators retry. Every
+participant must handle the same command twice without doing the work
+twice. The usual tool is an <strong>idempotency key</strong> derived
+from the saga id and step (<code>order-123:reserve</code>), stored with
+the result so a repeat returns the original answer. Payment APIs such as
+Stripe accept an idempotency key header for exactly this reason.
+Compensations need the same treatment.</p>
+<h3 id="timeouts-mean-unknown-not-failed">Timeouts mean “unknown”, not
+“failed”</h3>
+<p>The hardest case is a step that <strong>times out</strong>. Did the
+charge go through? If you compensate by refunding a charge that never
+happened, you may get an error; if you retry a charge that did happen
+without an idempotency key, you double-charge. The safe pattern is:</p>
+<ol type="1">
+<li>Retry the step with the same idempotency key. If the participant
+supports it, the retry returns the original result.</li>
+<li>If you can’t retry safely, <strong>query</strong> the participant
+for the status of that operation before deciding.</li>
+<li>Only compensate once you know the step either failed or succeeded
+and must be undone, and make the compensation tolerate “nothing to
+undo”.</li>
+</ol>
+<h3 id="bound-the-saga-in-time">Bound the saga in time</h3>
+<p>Every step needs a timeout, and so does the saga as a whole. Use
+reservations with expiry where you can, so a saga that dies silently
+leaves no permanent damage. And run a <strong>sweeper</strong> that
+finds sagas stuck in one state for too long and either resumes them,
+compensates them, or pages a human.</p>
+<h3 id="keep-a-record">Keep a record</h3>
+<p>Store the saga’s state and history somewhere queryable: which steps
+ran, with what inputs, what they returned. Support teams will ask “what
+happened to order 123?” far more often than you expect. This is the
+piece people most often skip when they hand-roll sagas, and it’s the
+piece durable execution engines give you for free.</p>
+<h2 id="durable-execution-sagas-as-ordinary-code">8. Durable execution:
+sagas as ordinary code</h2>
+<p>If you build an orchestrator by hand, you end up writing a state
+machine: a table with one row per saga, a <code>state</code> column, a
+poller that picks up sagas whose next step is due, handlers for every
+transition, retry counters, timers, and an admin UI. It works, many
+companies run exactly this, and it gets unwieldy around the fifth
+workflow.</p>
+<p><strong>Durable execution</strong> engines take a different approach:
+you write the saga as <strong>normal code</strong> (a function with
+loops, ifs and try/except), and the engine makes that code survive
+crashes. The best-known open-source example is
+<strong>Temporal</strong>, created by the team that previously built
+Uber’s <strong>Cadence</strong>; others include AWS Step Functions,
+Azure Durable Functions, Restate, DBOS and Netflix’s Conductor.</p>
+<h3 id="how-temporal-style-engines-work">How Temporal-style engines
+work</h3>
+<ul>
+<li>A <strong>workflow</strong> is your orchestration code. It must be
+<strong>deterministic</strong>. All side effects (calling services,
+reading the clock, generating random ids) happen in
+<strong>activities</strong>, which are ordinary functions the engine
+runs with timeouts and <strong>retry policies</strong>.</li>
+<li>Every time the workflow schedules an activity, starts a timer or
+receives a signal, the engine appends an <strong>event</strong> to the
+workflow’s <strong>event history</strong> in its database. Activity
+results are recorded there too.</li>
+<li>If the worker running the workflow crashes, another worker picks it
+up and <strong>replays</strong> the code from the beginning against the
+recorded history. When the code reaches an activity that already
+completed, the engine returns the recorded result instead of running it
+again. When replay catches up with the history, execution continues
+live.</li>
+</ul>
+<p>The effect is that a function can <code>sleep(30 days)</code> or wait
+for a human approval, survive deployments and machine failures in
+between, and resume at the exact line it was on. Retries, timeouts and
+the history you’d otherwise build by hand come built in. A checkout saga
+becomes something like:</p>
+<pre class="python"><code>@workflow
+def checkout(order):
+    compensations = []
+    try:
+        activity(create_order, order, status=&quot;PENDING&quot;)
+        compensations.append(lambda: activity(reject_order, order))
+
+        activity(reserve_stock, order)
+        compensations.append(lambda: activity(release_stock, order))
+
+        activity(charge_card, order, idempotency_key=f&quot;{order.id}:charge&quot;)  # pivot
+    except BusinessError:
+        for undo in reversed(compensations):
+            undo()  # each compensation has its own retry policy
+        raise
+    activity(approve_order, order, retry=forever)  # retryable, after the pivot</code></pre>
+<p>The saga logic reads like the business process. The engine supplies
+durability; you still supply idempotency keys, compensations and step
+ordering.</p>
+<h3 id="the-constraints-that-come-with-it">The constraints that come
+with it</h3>
+<p>Replay is powerful and also the source of the main gotchas:</p>
+<ul>
+<li><strong>Determinism.</strong> Workflow code must make the same
+decisions on replay. No reading the wall clock, random numbers,
+environment variables or calling the network directly from workflow
+code; the SDKs provide deterministic replacements (workflow time,
+side-effect helpers). Non-determinism shows up as replay errors, often
+only after a deploy.</li>
+<li><strong>Versioning.</strong> Changing workflow code while executions
+are in flight is like a schema migration: an old execution replayed
+against new code may take a different path and fail. Engines provide
+versioning APIs (branch on a version marker, or route old executions to
+old worker builds). Plan for it from day one if workflows run for
+days.</li>
+<li><strong>History size.</strong> Each execution’s history is bounded.
+Temporal’s documented limits are <strong>51,200 events or 50 MB</strong>
+per execution, with warnings at <strong>10,240 events or 10 MB</strong>,
+plus a default cap of <strong>2,000</strong> incomplete activities,
+child workflows, signals or cancellation requests per execution.
+Long-running or looping workflows use <strong>Continue-As-New</strong>,
+which closes the current execution and starts a fresh one with the same
+id and a carried-over state, resetting the history.</li>
+<li><strong>Payloads.</strong> Activity inputs and outputs go into
+history, so pass ids and references, not big blobs.</li>
+</ul>
+<h3 id="aws-step-functions">AWS Step Functions</h3>
+<p>Step Functions takes the same idea but defines workflows as JSON
+state machines (Amazon States Language) rather than code. Its two types
+illustrate the trade-off between durability and throughput clearly:</p>
+<ul>
+<li><strong>Standard workflows</strong> run for up to <strong>one
+year</strong>, persist state at every transition, and provide
+<strong>exactly-once</strong> workflow execution: tasks are not run more
+than once unless you configure <code>Retry</code>. AWS explicitly
+positions them for non-idempotent actions such as processing payments.
+Execution history is kept for <strong>90 days</strong>. They are billed
+per state transition.</li>
+<li><strong>Express workflows</strong> run for up to <strong>five
+minutes</strong>, don’t persist state between transitions, and are
+billed by executions, duration and memory. Asynchronous Express
+workflows are <strong>at-least-once</strong>, synchronous ones
+<strong>at-most-once</strong>. They don’t support the job-run
+(<code>.sync</code>) or callback (<code>.waitForTaskToken</code>)
+integration patterns.</li>
+</ul>
+<p>That table is a good mental model in general: durable, auditable,
+exactly-once step execution costs a write per step; high-volume flows
+that can tolerate re-execution can skip it.</p>
+<h3 id="when-to-adopt-an-engine">When to adopt an engine</h3>
+<p>An engine is worth it when you have several long-running, multi-step
+processes with retries, timers or human steps, and you want history and
+visibility without building them. It’s overkill for a two-step flow that
+an outbox and an idempotent consumer handle fine. And it’s a significant
+piece of infrastructure: either a managed service or a cluster with its
+own database to run, upgrade and monitor.</p>
+<h2 id="operating-sagas-in-production">9. Operating sagas in
+production</h2>
+<p>Sagas move failure handling from the database into your code and your
+operations. A few habits keep them healthy:</p>
+<ul>
+<li><strong>Make every saga visible.</strong> A saga id on every log
+line, trace span and message; a status page or query that shows
+in-flight sagas by state and age.</li>
+<li><strong>Alert on age, not just errors.</strong> A saga stuck in
+<code>PAYMENT_PENDING</code> for an hour is a bug or an outage even if
+nothing logged an error.</li>
+<li><strong>Provide a manual override.</strong> Support and on-call
+engineers need to retry a step, skip a step, or force compensation for
+one saga, with an audit trail.</li>
+<li><strong>Test compensations as seriously as the happy path.</strong>
+Inject failures at every step in tests, including after the step
+succeeded but before the reply arrived. Compensation code that never
+runs in testing tends to fail when it is finally needed.</li>
+<li><strong>Reconcile.</strong> Run periodic jobs that compare state
+across services (orders marked paid versus charges in the payment
+provider) and flag mismatches. Sagas reduce inconsistency;
+reconciliation catches the rest.</li>
+<li><strong>Version deliberately.</strong> Treat changes to step order,
+compensations and message formats as migrations that must work for sagas
+already in flight.</li>
+</ul>
+<h2 id="choosing-an-approach">10. Choosing an approach</h2>
+<p>A rough decision guide:</p>
+<ul>
+<li><strong>Can the data live in one database?</strong> Then use one
+transaction. The best saga is the one you don’t need. Revisit service
+boundaries if a common operation always spans the same two services (the
+monoliths reading has examples of teams that merged services for exactly
+this reason).</li>
+<li><strong>Is everything inside one system built for distributed
+transactions</strong> (a distributed SQL database, Kafka with
+transactions)? Use its transactions.</li>
+<li><strong>Two or three steps, one team, events already
+flowing?</strong> Choreography with an outbox and idempotent
+consumers.</li>
+<li><strong>Longer flows, compensations, external APIs, timers, human
+approval, or cross-team ownership?</strong> Orchestration, either a
+hand-rolled state machine with good tooling or a durable execution
+engine.</li>
+<li><strong>High-volume, short, idempotent flows?</strong> A lightweight
+at-least-once engine or Express-style workflows; don’t pay for per-step
+durability you don’t need.</li>
+</ul>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>Once a business operation spans services with their own databases,
+you lose the single ACID transaction. Two-phase commit restores
+atomicity but blocks when the coordinator fails, needs every participant
+to cooperate, and doesn’t work with external APIs, so it lives mostly
+inside databases and brokers.</li>
+<li>A <strong>saga</strong> is a sequence of local transactions with
+<strong>semantic compensations</strong>, from Garcia-Molina and Salem’s
+1987 paper. It gives eventual all-or-nothing and durability, but
+<strong>no isolation</strong>.</li>
+<li>Order steps as <strong>compensable, then pivot, then
+retryable</strong>: failure-prone checks early, the irreversible step as
+late as possible, and only steps that can’t permanently fail after it.
+Compensations must be idempotent, must eventually succeed, and must
+tolerate “nothing to undo”.</li>
+<li>Handle the missing isolation with <strong>semantic locks</strong>
+(PENDING states), commutative updates, careful step ordering, rereads
+with version checks, and reservations with expiry.</li>
+<li><strong>Orchestration</strong> keeps the flow readable and
+debuggable; choreography suits short flows within a team.</li>
+<li>Every step needs a local transaction plus <strong>outbox</strong>,
+<strong>idempotency keys</strong>, timeouts treated as <strong>unknown
+outcomes</strong>, overall time bounds, and a queryable history.</li>
+<li><strong>Durable execution</strong> engines let you write sagas as
+ordinary code that survives crashes by recording an event history and
+replaying it. You pay with determinism rules, versioning discipline, and
+history limits (Temporal: 51,200 events or 50 MB per execution). Step
+Functions Standard gives exactly-once steps for up to a year; Express
+trades that for throughput.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>In your system, pick a flow that touches at least two services.
+Which step is the pivot? Are any steps after it able to fail for
+business reasons, and what would you do about that?</li>
+<li>A payment call times out after 30 seconds and the payment provider
+has no status endpoint, only idempotency keys. Walk through exactly what
+your saga should do next, and what the customer sees.</li>
+<li>Two customers try to buy the last item at once, and both sagas
+reserve stock in a system without semantic locks. Describe what happens,
+then redesign it so it can’t oversell.</li>
+<li>Your team is debating choreography versus orchestration for a
+five-step onboarding flow owned by three teams. What questions would
+settle it, and what would you need in place before going live with
+either?</li>
+<li>You run a Temporal workflow that waits up to 30 days for a document
+upload. Halfway through, the product team wants to add a new step before
+the wait. How do you deploy that change safely for executions already in
+flight?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Hector Garcia-Molina and Kenneth Salem, “Sagas”, ACM SIGMOD
+1987.</li>
+<li>Microsoft Azure Architecture Center, “Saga distributed transactions
+pattern” (transaction types, orchestration vs choreography, data
+anomalies and countermeasures).
+https://learn.microsoft.com/en-us/azure/architecture/patterns/saga</li>
+<li>Chris Richardson, “Managing data consistency in a microservice
+architecture using Sagas” series, microservices.io, 2019, and
+<em>Microservices Patterns</em> (Manning, 2018), chapter 4.
+https://microservices.io/post/microservices/2019/07/09/developing-sagas-part-1.html</li>
+<li>Temporal documentation, “Workflow Execution limits” and “Events and
+Event History”; Temporal blog, “Managing very long-running Workflows”.
+https://docs.temporal.io/workflow-execution/limits</li>
+<li>AWS Step Functions Developer Guide, “Choosing workflow type in Step
+Functions” (Standard vs Express, execution guarantees).
+https://docs.aws.amazon.com/step-functions/latest/dg/choosing-workflow-type.html</li>
+<li>Jim Gray and Andreas Reuter, <em>Transaction Processing: Concepts
+and Techniques</em> (1992), on two-phase commit and blocking; Philip
+Bernstein, Vassos Hadzilacos, Nathan Goodman, <em>Concurrency Control
+and Recovery in Database Systems</em> (1987).</li>
+<li>Martin Kleppmann, <em>Designing Data-Intensive Applications</em>,
+chapter 9 (atomic commit and 2PC) and chapter 12.</li>
+<li>Pat Helland, “Life beyond Distributed Transactions: an Apostate’s
+Opinion”, CIDR 2007.</li>
+<li>Stripe API documentation, “Idempotent requests”.</li>
+<li>Caitie McCaffrey, “Distributed Sagas: A Protocol for Coordinating
+Microservices”, talks 2015-2017.</li>
+</ul>
+<p><em>Verification note: the Temporal history and pending-operation
+limits, the Step Functions Standard and Express durations, guarantees,
+retention and integration restrictions, and the saga transaction types,
+coordination trade-offs, anomalies and countermeasures were checked
+against the linked documentation today. The 1987 paper’s framing, 2PC
+and blocking, the Cadence-to-Temporal lineage, the other engines named,
+Kafka’s and Spanner’s use of two-phase commit, and the code sketch
+(which is illustrative pseudocode, not a specific SDK) are from memory
+and well-established references.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/distributed-systems.html">Distributed Systems</a><a class="chip" href="/topics/messaging.html">Messaging</a></div>
+          <div class="daynav"><a href="/reading/kubernetes-control-plane.html"><div class="kicker">← Older · Dec 10</div><div class="t">Inside the Kubernetes control plane: watches, reconcile loops and how it falls over</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>

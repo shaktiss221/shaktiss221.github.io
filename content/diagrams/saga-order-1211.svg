@@ -1,0 +1,37 @@
+<svg viewBox="0 0 760 334" role="img" aria-label="An order saga: create order, reserve stock, charge card, approve order. If charging the card fails, compensations release the stock and reject the order. After the charge succeeds, the remaining step is retried until it completes" font-size="13"><defs><marker id="sg1211" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">A saga: local transactions forward, compensations backward</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Order checkout across three services. Each step commits on its own; there is no global rollback.</text>
+<text x="104" y="84" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">compensable</text>
+<text x="288" y="84" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">compensable</text>
+<text x="472" y="84" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">pivot</text>
+<text x="656" y="84" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">retryable</text>
+<rect x="24" y="94" width="160" height="52" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect>
+<text x="104" y="115" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">T1 Create order</text>
+<text x="104" y="134" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">status = PENDING</text>
+<line x1="186" y1="120" x2="204" y2="120" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sg1211)"></line>
+<rect x="208" y="94" width="160" height="52" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect>
+<text x="288" y="115" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">T2 Reserve stock</text>
+<text x="288" y="134" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">inventory service</text>
+<line x1="370" y1="120" x2="388" y2="120" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sg1211)"></line>
+<rect x="392" y="94" width="160" height="52" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-2)" stroke-width="1.6"></rect>
+<text x="472" y="115" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">T3 Charge card</text>
+<text x="472" y="134" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">payment service</text>
+<line x1="554" y1="120" x2="572" y2="120" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sg1211)"></line>
+<rect x="576" y="94" width="160" height="52" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="656" y="115" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">T4 Approve order</text>
+<text x="656" y="134" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">status = APPROVED</text>
+<line x1="452" y1="148" x2="372" y2="210" stroke="var(--cds-chart-axis)" stroke-width="1.4" stroke-dasharray="5 3" marker-end="url(#sg1211)"></line>
+<text x="440" y="186" font-size="11" fill="var(--cds-text-primary)">card declined</text>
+<rect x="208" y="212" width="160" height="52" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="288" y="233" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">C2 Release stock</text>
+<text x="288" y="252" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">undoes T2</text>
+<line x1="206" y1="238" x2="188" y2="238" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sg1211)"></line>
+<rect x="24" y="212" width="160" height="52" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="104" y="233" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">C1 Reject order</text>
+<text x="104" y="252" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">status = REJECTED</text>
+<text x="576" y="226" font-size="11" fill="var(--cds-text-secondary)">Once T3 succeeds there is</text>
+<text x="576" y="242" font-size="11" fill="var(--cds-text-secondary)">no going back: T4 is retried</text>
+<text x="576" y="258" font-size="11" fill="var(--cds-text-secondary)">until it commits.</text>
+<text x="24" y="298" font-size="11.5" fill="var(--cds-text-secondary)">Each box is a local ACID transaction in one service. Other requests can see PENDING in between (no isolation),</text>
+<text x="24" y="318" font-size="11.5" fill="var(--cds-text-secondary)">so the status acts as a semantic lock, and every step and compensation must be safe to run twice.</text>
+</svg>
