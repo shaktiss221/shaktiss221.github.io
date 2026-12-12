@@ -1,0 +1,629 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DDoS defence: absorbing floods from the network edge to the origin · The Daily Commit</title>
+  <meta name="description" content="How denial-of-service attacks work and how backend systems survive them. Covers why DDoS is an economics problem, the four kinds of exhaustion (bandwidth, packets, state, application work), botnets from Mirai to Aisuru, IP spoofing and reflection-amplification (memcached&#x27;s 51,200x), the GitHub 2018 memcached attack, network-layer defences (capacity, anycast, scrubbing, blackholing, Flowspec, SYN cookies, kernel-bypass filtering), application-layer defences (caching, rate limits, challenges, fingerprints, timeouts), hiding and locking down the origin, designing services to degrade gracefully, and an operational runbook.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>DDoS defence: absorbing floods from the network edge to the origin</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>20 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#why-ddos-is-an-economics-problem">Why DDoS is an economics
+problem</a><a href="#four-things-an-attacker-can-exhaust">Four things an attacker
+can exhaust</a><a href="#where-attack-traffic-comes-from-botnets">Where attack traffic
+comes from: botnets</a><a href="#spoofing-reflection-and-amplification">Spoofing, reflection
+and amplification</a><a href="#network-layer-defences">Network-layer defences</a><a href="#application-layer-defences">Application-layer defences</a><a href="#protect-the-origin">Protect the origin</a><a href="#design-services-to-degrade-not-die">Design services to
+degrade, not die</a><a href="#operations-before-during-and-after">Operations: before,
+during and after</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 20 min left</div>
+      </nav>
+      <article class="article" data-slug="ddos-defense" data-minutes="20">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/security.html">Security</a> · December 12, 2026 · 20 min</div>
+        <h1>DDoS defence: absorbing floods from the network edge to the origin</h1>
+        <p class="dek">How denial-of-service attacks work and how backend systems survive them. Covers why DDoS is an economics problem, the four kinds of exhaustion (bandwidth, packets, state, application work), botnets from Mirai to Aisuru, IP spoofing and reflection-amplification (memcached&#x27;s 51,200x), the GitHub 2018 memcached attack, network-layer defences (capacity, anycast, scrubbing, blackholing, Flowspec, SYN cookies, kernel-bypass filtering), application-layer defences (caching, rate limits, challenges, fingerprints, timeouts), hiding and locking down the origin, designing services to degrade gracefully, and an operational runbook.</p>
+<p>A distributed denial-of-service (DDoS) attack doesn’t break into
+anything. It simply sends more than you can handle (more bits, more
+packets, more half-open connections, or more expensive requests) until
+legitimate users can’t get through. That simplicity is what makes it
+hard. Attacks are cheap to launch from rented botnets or misconfigured
+servers on the internet, they arrive from millions of addresses at once,
+and the largest now exceed the total capacity of all but a handful of
+networks: in its Q3 2025 report Cloudflare described mitigating an
+attack peaking at <strong>29.7 terabits per second</strong>. No single
+company’s data centre can absorb that, so defending against DDoS is
+mostly about <strong>where</strong> you absorb traffic and <strong>how
+cheaply</strong> you can tell attack traffic from real users. This
+reading walks through the main attack types and the defences that match
+each one, from the network edge down to your own application code.</p>
+<h2 id="why-ddos-is-an-economics-problem">1. Why DDoS is an economics
+problem</h2>
+<p>Every DDoS attack exploits an <strong>asymmetry</strong>: something
+that is cheap for the attacker and expensive for the defender.</p>
+<ul>
+<li>A compromised camera can send packets for free. Receiving those
+packets costs you link capacity.</li>
+<li>A spoofed 15-byte UDP request costs the attacker almost nothing; the
+750 KB reply a misconfigured server sends to your address costs you a
+great deal.</li>
+<li>A TCP SYN packet costs the sender a few bytes; it costs a naive
+server a slot in its connection table.</li>
+<li>An HTTP request to a search endpoint costs the sender one round
+trip; it can cost your database a full-table scan.</li>
+</ul>
+<p>Defence works by reversing those asymmetries: making attack traffic
+cheap to recognise and drop, spreading it across capacity that is shared
+and therefore cheap per customer, and making sure that the expensive
+work in your system is only done for requests that have passed cheaper
+checks.</p>
+<p>It also helps to remember that attacks are usually <strong>short and
+automated</strong>. Cloudflare’s Q3 2025 report says 89% of
+network-layer attacks and 71% of HTTP attacks ended in under ten
+minutes. A defence that relies on a human noticing, being paged, logging
+in and clicking “enable mitigation” will arrive after most attacks are
+over. Mitigation has to be on all the time, or triggered
+automatically.</p>
+<h2 id="four-things-an-attacker-can-exhaust">2. Four things an attacker
+can exhaust</h2>
+<p>It’s useful to classify attacks by the resource they target, because
+each needs a different defence.</p>
+<ol type="1">
+<li><strong>Bandwidth (bits per second).</strong> Fill the pipes into
+your network so nothing else fits. Measured in Gbps or Tbps. Typical
+vectors are UDP floods and reflection-amplification. Defence: capacity
+upstream of you, because once your link is full, filtering on your own
+servers is too late.</li>
+<li><strong>Packet rate (packets per second).</strong> Overwhelm
+routers, firewalls, load balancers and kernels, which have per-packet
+costs regardless of packet size. Measured in Mpps or Bpps. Small-packet
+floods can knock over devices long before links fill. Cloudflare’s
+record attack peaked at 14.1 billion packets per second.</li>
+<li><strong>State.</strong> Exhaust tables that remember things: TCP SYN
+backlogs, connection-tracking tables in stateful firewalls and NAT, TLS
+handshake slots, load-balancer connection limits. SYN floods and “slow”
+attacks such as Slowloris (holding many HTTP connections open by sending
+headers very slowly) live here.</li>
+<li><strong>Application work (requests per second, or cost per
+request).</strong> Send valid-looking requests that make your servers do
+real work: rendering pages, querying databases, calling downstream
+services. Measured in requests per second, but what matters is the cost
+of each request. A few thousand requests per second to an uncached
+search endpoint can hurt more than a million to a cached image.</li>
+</ol>
+<p>The first three are usually called <strong>network-layer</strong>
+(layer 3/4) attacks and the last <strong>application-layer</strong>
+(layer 7) attacks. In Cloudflare’s Q3 2025 data, network-layer attacks
+were 71% of the 8.3 million attacks it mitigated that quarter and HTTP
+attacks 29%. UDP floods were the most common network-layer vector,
+followed by DNS floods, SYN floods and ICMP floods.</p>
+<h2 id="where-attack-traffic-comes-from-botnets">3. Where attack traffic
+comes from: botnets</h2>
+<p>Most attacks come from <strong>botnets</strong>, large numbers of
+compromised devices controlled by one operator, increasingly rented out
+as “booter” or “stresser” services.</p>
+<p>The turning point was <strong>Mirai</strong> in 2016. It scanned the
+internet for IoT devices such as cameras and DVRs with telnet open,
+logged in with a short list of factory-default usernames and passwords,
+and enlisted them. It was used against the security journalist Brian
+Krebs’s site, the hosting provider OVH, and, on 21 October 2016, the DNS
+provider <strong>Dyn</strong>. The Dyn attack made many large sites that
+used Dyn as their only authoritative DNS provider unreachable for parts
+of a day. The sites themselves were fine; nobody could resolve their
+names. After Mirai’s source code was published, variants multiplied, and
+they are still around: Cloudflare attributes about 2 in 100
+network-layer attacks in Q3 2025 to Mirai variants.</p>
+<p>The botnets have grown. Cloudflare estimates that
+<strong>Aisuru</strong>, the botnet behind its 2025 records, controls
+between 1 and 4 million infected hosts, and reports 1,304
+hyper-volumetric attacks from it in Q3 2025 alone, routinely above 1
+Tbps and 1 billion packets per second. Its record 29.7 Tbps attack was a
+“carpet-bombing” UDP flood that hit an average of about 15,000
+destination ports per second, which defeats simple “block this port”
+rules and spreads load across many target addresses at once.</p>
+<p>Botnets matter for defence in two ways. First, their traffic comes
+from <strong>real, routable addresses</strong>, often residential, so
+you can’t block by “obviously fake source”. Second, for HTTP attacks,
+many bots are known: Cloudflare says about 70% of HTTP DDoS attacks in
+that quarter came from botnets it already knew, which is why reputation
+and fingerprint data from a large network is so valuable.</p>
+<h2 id="spoofing-reflection-and-amplification">4. Spoofing, reflection
+and amplification</h2>
+<p>The other big source of volume doesn’t need compromised machines at
+all. It abuses <strong>IP spoofing</strong> and
+<strong>UDP</strong>.</p>
+<p>UDP has no handshake. A server receives a datagram claiming to come
+from address X and sends its reply to X, with no proof that X asked. If
+an attacker can send packets with a forged source address (because their
+network doesn’t check), they can send small requests to many public
+servers with the <strong>victim’s</strong> address as the source. The
+servers all reply to the victim. That is <strong>reflection</strong>:
+the attack traffic comes from legitimate servers, not the attacker,
+which hides the attacker and makes blocking harder.</p>
+<p>It becomes <strong>amplification</strong> when the reply is much
+larger than the request. The attacker’s bandwidth is multiplied by the
+ratio. Classic examples include open DNS resolvers (a small query for a
+large record), NTP’s old <code>monlist</code> command, SSDP, CLDAP and
+Chargen. The US-CERT/CISA alert on UDP amplification lists bandwidth
+amplification factors for many protocols, from single digits to
+hundreds.</p>
+<p>The extreme case is <strong>memcached</strong>. In early 2018,
+attackers discovered tens of thousands of memcached servers exposed to
+the internet with UDP enabled, which was then the default. Cloudflare’s
+“Memcrashed” analysis described a 15-byte request producing a 750 KB
+response, an amplification factor of about <strong>51,200x</strong>; in
+its own synthetic test, 15 bytes produced about 134 KB (around 10,000x).
+Cloudflare saw roughly 260 Gbps of memcached reflection traffic from
+5,729 unique source addresses, and Shodan counted about 88,000 open
+memcached servers at the time.</p>
+<h3 id="case-study-github-28-february-2018">Case study: GitHub, 28
+February 2018</h3>
+<p>Days later, GitHub took one of the largest attacks recorded up to
+then. Its incident report gives a clear picture of a volumetric attack
+and the response:</p>
+<ul>
+<li>At <strong>17:21 UTC</strong> monitoring flagged an anomaly in
+ingress and egress traffic. GitHub.com was fully unavailable from 17:21
+to 17:26 and intermittently available until 17:30.</li>
+<li>The attack peaked at <strong>1.35 Tbps</strong> and <strong>126.9
+million packets per second</strong>, reflected from memcached servers
+across more than a thousand autonomous systems and tens of thousands of
+endpoints. GitHub cites an amplification factor of up to 51,000x.</li>
+<li>At 17:26 GitHub <strong>withdrew its BGP announcements</strong> from
+its transit providers and announced its address space only via links to
+<strong>Akamai</strong>, its DDoS mitigation provider, which had far
+more edge capacity and filtered the memcached traffic with ACLs. Shortly
+after 18:00 a second spike of about 400 Gbps arrived and was
+absorbed.</li>
+<li>Total impact was about nine minutes, five of them fully down.</li>
+</ul>
+<p>GitHub’s follow-ups were to automate moving traffic to the mitigation
+provider from monitoring (so it wouldn’t depend on a human), to track
+time to recovery, and to keep growing transit and peering capacity. The
+structure of the response (detect, move traffic via BGP to someone with
+more capacity, filter there) is the standard playbook for volumetric
+attacks.</p>
+<h3 id="the-root-fix-stop-spoofing">The root fix: stop spoofing</h3>
+<p>Reflection only works because some networks let customers send
+packets with source addresses they don’t own. <strong>BCP 38</strong>
+(RFC 2827, from 2000) asks networks to filter outbound traffic whose
+source address isn’t one of theirs. If everyone did it, reflection
+attacks would disappear. Not everyone does, so the fix is partial. Each
+network that deploys source address validation helps the whole internet
+but gets little direct benefit, which is a classic collective-action
+problem. Initiatives such as MANRS push operators to adopt it.</p>
+<p>For your own systems, the lesson is the inverse: <strong>don’t run
+amplifiers</strong>. Don’t expose UDP services (memcached, DNS
+resolvers, NTP, SNMP) to the internet unless they are meant to be
+public, and when designing a UDP protocol, never let a response be much
+larger than an unauthenticated request. QUIC follows this rule: before a
+client’s address is validated, a server may send at most three times the
+bytes it has received.</p>
+<h2 id="network-layer-defences">5. Network-layer defences</h2>
+<figure class="diagram"><svg viewBox="0 0 760 318" role="img" aria-label="Layered DDoS defence: attack traffic from botnets and reflectors hits an anycast edge spread across many locations, then packet-level filtering, then an HTTP-aware proxy, so only clean traffic reaches an origin that accepts connections from the edge alone" font-size="13"><defs><marker id="dd1212" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Defence in layers: each stage removes a different kind of attack</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Volume is absorbed early and cheaply; expensive HTTP-aware checks only see what survives the packet filters.</text>
+<rect x="24" y="72" width="132" height="56" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect>
+<text x="90" y="96" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">Attack sources</text>
+<text x="90" y="114" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">botnets, reflectors</text>
+<line x1="157" y1="100" x2="169" y2="100" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#dd1212)"></line>
+<text x="90" y="160" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">1-4M bots (Aisuru)</text>
+<text x="90" y="180" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">spoofed source IPs</text>
+<text x="90" y="200" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">memcached, DNS, NTP</text>
+<rect x="170" y="72" width="132" height="56" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect>
+<text x="236" y="96" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">Anycast edge</text>
+<text x="236" y="114" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">many PoPs, one IP</text>
+<line x1="303" y1="100" x2="315" y2="100" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#dd1212)"></line>
+<text x="236" y="160" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">volume split by PoP</text>
+<text x="236" y="180" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">no single choke point</text>
+<text x="236" y="200" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">BGP to scrubbing</text>
+<rect x="316" y="72" width="132" height="56" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="382" y="96" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">L3/L4 filtering</text>
+<text x="382" y="114" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">packet-level rules</text>
+<line x1="449" y1="100" x2="461" y2="100" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#dd1212)"></line>
+<text x="382" y="160" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">UDP / ICMP floods</text>
+<text x="382" y="180" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">SYN floods: cookies</text>
+<text x="382" y="200" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">drop by port, proto</text>
+<rect x="462" y="72" width="132" height="56" rx="8" fill="var(--cds-chart-categorical-4)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-4)" stroke-width="1.25"></rect>
+<text x="528" y="96" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">L7 proxy / WAF</text>
+<text x="528" y="114" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">HTTP-aware rules</text>
+<line x1="595" y1="100" x2="607" y2="100" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#dd1212)"></line>
+<text x="528" y="160" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">HTTP request floods</text>
+<text x="528" y="180" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">per-client rate limits</text>
+<text x="528" y="200" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">challenges, caching</text>
+<rect x="608" y="72" width="132" height="56" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="674" y="96" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">Origin</text>
+<text x="674" y="114" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">edge IPs only</text>
+<text x="674" y="160" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">origin IP kept secret</text>
+<text x="674" y="180" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">allowlist the edge</text>
+<text x="674" y="200" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">shed load, degrade</text>
+<text x="24" y="146" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Key points:</text>
+<path d="M24,232 L740,252 L740,256 L24,272 Z" fill="var(--cds-chart-categorical-3)" fill-opacity="0.22"></path>
+<text x="30" y="256" font-size="10.5" fill="var(--cds-text-primary)">attack volume: up to tens of Tbps</text>
+<text x="734" y="248" text-anchor="end" font-size="10.5" fill="var(--cds-text-primary)">normal traffic</text>
+<text x="24" y="296" font-size="11.5" fill="var(--cds-text-secondary)">Most attacks are short: Cloudflare reports 89% of network-layer and 71% of HTTP attacks end within 10 minutes,</text>
+<text x="24" y="312" font-size="11.5" fill="var(--cds-text-secondary)">so mitigation has to be always on and automatic. A human paged at minute 5 arrives after it is over.</text>
+</svg></figure>
+<h3 id="capacity-and-where-it-lives">Capacity, and where it lives</h3>
+<p>The first defence against volumetric attacks is <strong>capacity
+upstream of your bottleneck</strong>. If your data centre has two 10
+Gbps links, a 50 Gbps attack fills them regardless of what your servers
+do. You need the traffic dropped somewhere with more capacity: your
+transit provider, a scrubbing service, or a large anycast network.</p>
+<p>That’s why DDoS protection has consolidated into large providers
+(Cloudflare, Akamai, AWS Shield, Google Cloud Armor, Fastly, Imperva and
+others). Their networks have hundreds of Tbps of capacity shared across
+all customers. Attacks on any one customer are spikes on a very large
+base, and the cost of that capacity is shared.</p>
+<h3 id="anycast-spreads-the-load">Anycast spreads the load</h3>
+<p>Large edge networks announce the same IP prefixes from many locations
+(<strong>anycast</strong>; see the DNS and load-balancing readings).
+Internet routing sends each packet to the nearest location. A botnet
+spread around the world therefore hits dozens or hundreds of sites at
+once, each taking a fraction of the total. An attack that would
+overwhelm any single site becomes manageable when divided by the number
+of locations. Anycast also means there is no single address whose links
+you can fill.</p>
+<h3 id="scrubbing-and-bgp-diversion">Scrubbing and BGP diversion</h3>
+<p>If you run your own network, the traditional approach is an
+<strong>on-demand scrubbing</strong> service. During an attack you (or
+automation) change BGP announcements so your prefixes are announced by
+the scrubbing provider, as GitHub did. Traffic flows into their
+scrubbing centres, which drop attack traffic and forward the clean
+remainder to you over a tunnel or direct connection. The alternative is
+<strong>always-on</strong> routing through the provider, which costs
+latency and money all the time but removes the switch-over delay. Given
+how short most attacks are, always-on has become the norm for anything
+important.</p>
+<h3 id="blackholing-and-flowspec-blunt-and-precise-tools">Blackholing
+and Flowspec: blunt and precise tools</h3>
+<p>Two BGP-based tools let you push filtering upstream to your
+providers:</p>
+<ul>
+<li><strong>Remote triggered blackhole (RTBH)</strong> routing tells
+upstream networks to drop <strong>all</strong> traffic to a given
+address, usually signalled with a BGP community (RFC 7999 standardises a
+well-known BLACKHOLE community). It saves the rest of your network by
+sacrificing the target. It completes the attack for that address, so
+it’s a last resort, useful when one unimportant IP is soaking up traffic
+meant for everyone.</li>
+<li><strong>BGP Flowspec</strong> (RFC 8955, updating RFC 5575)
+distributes <strong>filter rules</strong> rather than routes: “drop UDP
+from source port 11211 to this prefix”, “rate-limit DNS responses over
+512 bytes”. Routers that support it apply the rules in hardware. It’s
+far more precise than blackholing, but a bad Flowspec rule can propagate
+quickly and do damage, so operators handle it carefully.</li>
+</ul>
+<h3 id="filtering-packets-cheaply">Filtering packets cheaply</h3>
+<p>Inside a mitigation network, the goal is to drop attack packets with
+as little work as possible, ideally before they touch the kernel’s
+networking stack. Common techniques:</p>
+<ul>
+<li><strong>Stateless filters</strong> on known-bad patterns: UDP from
+amplification source ports (11211, 123, 19, 1900), malformed packets,
+protocols you don’t serve at all. Most web properties need only TCP
+80/443 and UDP 443 (for HTTP/3), so everything else can be dropped at
+the edge.</li>
+<li><strong>Fast packet processing</strong> using eBPF/XDP on Linux or
+kernel-bypass frameworks, which can evaluate filters on each packet at
+line rate before allocating any kernel memory. Large providers generate
+these rules automatically from traffic sampling and push them across
+their fleets within seconds.</li>
+<li><strong>Rate limits per source</strong> for protocols like ICMP and
+DNS.</li>
+</ul>
+<h3 id="syn-floods-and-syn-cookies">SYN floods and SYN cookies</h3>
+<p>A TCP server normally allocates state when it receives a SYN and
+waits for the client’s ACK. A SYN flood sends millions of SYNs from
+spoofed addresses that never ACK, filling the backlog so real clients
+can’t connect.</p>
+<p><strong>SYN cookies</strong>, proposed by Daniel J. Bernstein in
+1996, remove that state. When the backlog is under pressure, the server
+encodes the essentials of the connection (a hash of addresses, ports, a
+timestamp and a secret, plus the MSS) into its initial sequence number
+and <strong>forgets</strong> the SYN. A real client’s ACK carries that
+number back, plus one, and the server reconstructs the connection from
+it. Spoofed SYNs never come back, so they cost nothing but the SYN-ACK.
+Linux enables SYN cookies by default when the backlog overflows
+(<code>net.ipv4.tcp_syncookies</code>). Mitigation providers go further,
+answering handshakes at the edge on behalf of origins (SYN proxying) so
+only completed connections are forwarded.</p>
+<p>Stateful middleboxes are a related weak point. A firewall or NAT that
+tracks every connection can have its table filled by a flood even if the
+servers behind it would cope. Be careful about putting stateful devices
+in front of internet-facing services, or make sure they are protected by
+stateless filtering upstream.</p>
+<h2 id="application-layer-defences">6. Application-layer defences</h2>
+<p>Layer 7 attacks are harder because each request can look exactly like
+a real user’s. The attacker has completed a TCP and TLS handshake from a
+real IP, so spoofing and amplification tricks don’t apply. The defences
+focus on <strong>making requests cheap</strong> and <strong>telling bots
+from people</strong>.</p>
+<h3 id="make-the-common-path-cheap">Make the common path cheap</h3>
+<ul>
+<li><strong>Cache aggressively at the edge.</strong> Anything that can
+be served from a CDN cache costs your origin nothing. That includes
+semi-dynamic pages with short TTLs and stale-while-revalidate (see the
+HTTP caching reading). During an attack, you can often lengthen TTLs or
+serve stale content for anonymous users.</li>
+<li><strong>Know your expensive endpoints.</strong> Search, login,
+password reset, checkout, report generation, GraphQL endpoints that
+accept arbitrary queries, anything that fans out to many backend calls.
+These are what a competent attacker targets, so they need tighter
+limits, caching of results, query cost limits (the GraphQL reading
+covers this), and sometimes a challenge before they run.</li>
+<li><strong>Bound everything.</strong> Request body size, header size,
+number of headers, request duration, query complexity, pagination size.
+Unbounded inputs turn one request into a lot of work.</li>
+</ul>
+<h3 id="rate-limit-by-the-right-key">Rate limit by the right key</h3>
+<p>Per-IP rate limiting is necessary but not sufficient: botnets have
+millions of IPs, and many real users share one IP behind carrier-grade
+NAT or a corporate proxy. Better keys combine several signals: IP or IP
+prefix, API key or session, account, a client fingerprint, and the path.
+Layered limits help: a generous global limit per IP, tighter limits on
+login per account and per IP, and per-tenant limits on APIs. The
+rate-limiting reading covers algorithms like token buckets and GCRA; for
+DDoS, the important thing is that limits are enforced at the
+<strong>edge</strong>, before requests reach your servers, and that they
+can be tightened quickly during an attack.</p>
+<h3 id="tell-bots-from-people">Tell bots from people</h3>
+<ul>
+<li><strong>Fingerprints.</strong> TLS ClientHello fingerprints (JA3,
+and its successor JA4) and HTTP/2 settings fingerprints identify the
+client software. A request claiming to be Chrome whose TLS handshake
+looks like a Python library is suspicious. Cloudflare reports that about
+20% of HTTP DDoS attacks in Q3 2025 were caught via fake or headless
+browsers or suspicious HTTP attributes.</li>
+<li><strong>Reputation.</strong> Large providers see the same botnets
+attack many customers and share that knowledge across them.</li>
+<li><strong>Challenges.</strong> JavaScript challenges, proof-of-work,
+and CAPTCHAs (ideally invisible, privacy-preserving ones such as
+Cloudflare Turnstile or Private Access Tokens) make each request cost
+the client something. They work for browsers but break API clients, so
+APIs rely more on authentication and per-key limits.</li>
+<li><strong>Behavioural signals.</strong> Request patterns, mouse and
+timing signals, and session history, typically combined by a provider
+into a bot score you can write rules against.</li>
+</ul>
+<h3 id="protocol-level-attacks">Protocol-level attacks</h3>
+<p>Some L7 attacks abuse the protocol itself rather than the
+application. <strong>HTTP/2 Rapid Reset</strong> (CVE-2023-44487) opened
+and immediately cancelled streams on one connection, generating huge
+request rates from relatively few connections; the HTTP/2 and HTTP/3
+reading covers it. <strong>Slowloris</strong>-style attacks hold
+connections open by trickling headers or bodies. Defences are protocol
+hygiene: limits on concurrent streams and resets per connection, header
+and body read timeouts, idle timeouts, and per-client connection caps. A
+good reverse proxy in front of your application handles most of this;
+it’s one reason not to expose application servers directly to the
+internet.</p>
+<h2 id="protect-the-origin">7. Protect the origin</h2>
+<p>All of this edge protection is useless if attackers can reach your
+servers directly. Once your origin IP address is known, a botnet can
+bypass the CDN entirely.</p>
+<ul>
+<li><strong>Keep the origin IP secret.</strong> Don’t serve production
+traffic from it directly; check that old DNS records, mail servers (MX
+records and email headers), subdomains like <code>dev.</code> or
+<code>ftp.</code>, TLS certificates scanned by internet-wide scanners,
+and historical DNS databases don’t reveal it. If it has ever been
+public, change it when you move behind a provider.</li>
+<li><strong>Only accept traffic from the edge.</strong> Use firewall
+allowlists of the provider’s published IP ranges, or better, an
+authenticated connection such as mutual TLS from the edge to the origin
+(“authenticated origin pulls”) or a tunnel that the origin opens
+outbound to the provider, so it has no open inbound ports at all.</li>
+<li><strong>Don’t forget non-HTTP services.</strong> SSH, VPN gateways,
+game servers, SMTP and APIs on custom ports need their own protection (a
+provider’s network-layer service, or keeping them off the public
+internet).</li>
+<li><strong>Protect DNS.</strong> If your authoritative DNS goes down,
+nothing else matters, as Dyn’s customers found in 2016. Use a large
+anycast DNS provider and consider a second provider for critical
+domains, with reasonable TTLs so cached answers survive a short outage
+(the DNS reading has more on this).</li>
+</ul>
+<h2 id="design-services-to-degrade-not-die">8. Design services to
+degrade, not die</h2>
+<p>Some attack traffic will always reach your services, either because
+it looks legitimate or because it arrives in the first seconds before
+mitigation adapts. The resilience patterns that help with overload in
+general help here too.</p>
+<ul>
+<li><strong>Load shedding.</strong> When a service is saturated, reject
+excess requests quickly with 429 or 503 rather than queueing them until
+everything times out. Prioritise: logged-in users over anonymous,
+checkout over browsing, health checks and admin traffic over everything
+(the resilience patterns reading covers this in depth).</li>
+<li><strong>Be careful with autoscaling.</strong> Scaling out absorbs
+some attacks, but it also turns an attack into a bill (“economic denial
+of service”), and it can’t scale databases or third-party APIs behind
+you. Put upper bounds on autoscaling and alert on unusual growth.</li>
+<li><strong>Isolate.</strong> Cells, bulkheads and separate pools for
+critical paths keep an attack on one endpoint or tenant from taking down
+the rest (see the cell-based architecture reading).</li>
+<li><strong>Have static fallbacks.</strong> A static “we’re experiencing
+high load” page served from the edge, a read-only mode, or disabling
+expensive features with a flag. Decide in advance which features you’d
+turn off.</li>
+<li><strong>Keep your status page and incident tools elsewhere.</strong>
+If your status page, chat, or admin console runs on the same
+infrastructure being attacked, you’ll lose them when you need them
+most.</li>
+</ul>
+<h2 id="operations-before-during-and-after">9. Operations: before,
+during and after</h2>
+<h3 id="before-an-attack">Before an attack</h3>
+<ul>
+<li><strong>Know your baseline.</strong> Normal traffic levels per
+endpoint, per region and per protocol, so detection can spot
+anomalies.</li>
+<li><strong>Choose always-on protection</strong> for anything
+customer-facing, and make sure it covers all your public surfaces: web,
+APIs, DNS, and non-HTTP services.</li>
+<li><strong>Write the runbook</strong>: who to call at your provider,
+how to tighten rate limits, how to enable “under attack” modes, which
+features to switch off, how to change DNS or BGP if needed, and who
+communicates with customers.</li>
+<li><strong>Test it.</strong> Providers and specialist firms run
+authorised load and DDoS simulations. At minimum, test that rate limits
+and challenges actually work and that the origin rejects direct
+traffic.</li>
+</ul>
+<h3 id="during-an-attack">During an attack</h3>
+<ol type="1">
+<li><strong>Confirm it’s an attack</strong>, not a viral launch, a retry
+storm from your own clients, or a bad deploy. Look at sources, paths,
+user agents and fingerprints.</li>
+<li><strong>Classify it</strong>: volumetric, packet rate, state, or
+application. That decides the response.</li>
+<li><strong>Apply the cheapest effective filter at the outermost
+layer</strong>: provider-side rules, tighter edge rate limits,
+challenges on targeted paths, longer cache TTLs.</li>
+<li><strong>Shed and degrade</strong> inside if needed.</li>
+<li><strong>Watch for adaptation.</strong> Attackers change vectors when
+one stops working; a second wave on a different path or protocol is
+common, as in GitHub’s second 400 Gbps spike.</li>
+</ol>
+<h3 id="after">After</h3>
+<p>Write it up like any incident: timeline, what detected it, how long
+mitigation took, what reached the origin and why. Then turn manual steps
+into automation. Treat ransom demands (“pay or we’ll attack”) with
+scepticism; many are bluffs, and paying funds the next one. Report them
+to your provider and to law enforcement.</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>DDoS exploits asymmetries: cheap to send, expensive to receive or
+process. Defence reverses them by dropping attack traffic early and
+cheaply and doing expensive work only for requests that have passed
+cheap checks.</li>
+<li>Classify attacks by what they exhaust: bandwidth, packet rate,
+state, or application work. Each needs a different defence at a
+different layer.</li>
+<li>Botnets (Mirai in 2016, Aisuru with an estimated 1 to 4 million
+hosts in 2025) and reflection-amplification (memcached’s ~51,200x)
+supply the volume. Records reached 29.7 Tbps and 14.1 Bpps in 2025, far
+beyond what any single site can absorb.</li>
+<li>Volumetric attacks must be stopped upstream: large anycast networks,
+scrubbing via BGP diversion (GitHub, 2018), Flowspec rules, and as a
+last resort blackholing. SYN cookies and stateless edge filtering handle
+floods of packets and handshakes.</li>
+<li>Application-layer attacks need caching, bounded inputs, edge rate
+limits keyed on more than IP, fingerprints and reputation, challenges
+where clients are browsers, and protocol hygiene against attacks like
+Rapid Reset and Slowloris.</li>
+<li>Edge protection only works if the origin is hidden and accepts
+traffic only from the edge, and if DNS and non-HTTP services are
+protected too.</li>
+<li>Most attacks last minutes, so mitigation must be always on and
+automated. Inside, shed load, bound autoscaling, isolate critical paths,
+and plan which features to switch off.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>List every public entry point to your production systems (hostnames,
+IPs, ports, protocols). Which of them sit behind DDoS protection, and
+which could an attacker reach directly?</li>
+<li>Which three endpoints in your product would be the most expensive to
+flood, and what would each cost per request in database and downstream
+calls? How would you protect each without hurting real users?</li>
+<li>Your API’s customers are servers, not browsers, so challenges are
+out. A botnet sends valid-looking requests with stolen or free-tier API
+keys. What signals and limits would you use?</li>
+<li>Autoscaling absorbed an attack last night and the cloud bill
+tripled. How would you set autoscaling limits and alerts so that you
+stay up without writing a blank cheque?</li>
+<li>If your authoritative DNS provider were attacked like Dyn in 2016,
+what would happen to your users in the first hour, given your current
+TTLs? What would you change?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Cloudflare, “DDoS threat report for 2025 Q3”, December 2025 (29.7
+Tbps and 14.1 Bpps records, Aisuru size, attack counts, durations,
+vectors, HTTP attack sources).
+https://blog.cloudflare.com/ddos-threat-report-2025-q3/</li>
+<li>GitHub Engineering, “February 28th DDoS Incident Report”, March
+2018.
+https://github.blog/news-insights/company-news/ddos-incident-report/</li>
+<li>Cloudflare, “Memcrashed - Major amplification attacks from UDP port
+11211”, February 2018.
+https://blog.cloudflare.com/memcrashed-major-amplification-attacks-from-port-11211/</li>
+<li>US-CERT/CISA Alert TA14-017A, “UDP-Based Amplification Attacks”
+(amplification factors by protocol).</li>
+<li>Brian Krebs, KrebsOnSecurity coverage of Mirai and the Dyn attack,
+September-October 2016; Antonakakis et al., “Understanding the Mirai
+Botnet”, USENIX Security 2017.</li>
+<li>RFC 2827 / BCP 38, “Network Ingress Filtering”; RFC 7999, “BLACKHOLE
+Community”; RFC 8955, “Dissemination of Flow Specification Rules”; RFC
+4987, “TCP SYN Flooding Attacks and Common Mitigations”; RFC 9000
+section 8 (QUIC anti-amplification limit).</li>
+<li>D. J. Bernstein, “SYN cookies” (cr.yp.to/syncookies.html),
+1996.</li>
+<li>Cloudflare Learning Center articles on DDoS, SYN floods and
+memcached attacks; AWS Shield and Google Cloud Armor documentation; AWS
+whitepaper “AWS Best Practices for DDoS Resiliency”.</li>
+<li>MANRS (Mutually Agreed Norms for Routing Security) anti-spoofing
+guidance.</li>
+</ul>
+<p><em>Verification note: the Cloudflare Q3 2025 statistics, the GitHub
+2018 timeline and figures, and the memcached amplification measurements
+were checked against the original posts today. The Mirai and Dyn
+history, the RFC numbers, SYN cookie mechanics, QUIC’s three-times
+anti-amplification limit, JA3/JA4 and the CISA amplification table are
+from memory and standard references. The CISA page could not be fetched
+today, so no per-protocol factors other than memcached are
+quoted.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/security.html">Security</a><a class="chip" href="/topics/networking.html">Networking</a></div>
+          <div class="daynav"><a href="/reading/sagas-durable-execution.html"><div class="kicker">← Older · Dec 11</div><div class="t">Sagas and durable execution: transactions that span services</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
