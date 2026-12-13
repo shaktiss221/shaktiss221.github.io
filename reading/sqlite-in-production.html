@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQLite in production: one file, one writer, and how far that goes · The Daily Commit</title>
+  <meta name="description" content="When and how to run SQLite as the main database for a server application. Covers how SQLite works (a library, one file, B-tree pages, the VFS), rollback journal versus WAL, the single-writer model and SQLITE_BUSY, BEGIN IMMEDIATE and connection patterns, checkpoint starvation, production PRAGMAs and their durability trade-offs, STRICT tables and other defaults to fix, why N+1 queries stop hurting, Expensify&#x27;s 4M QPS benchmark and Rails 8&#x27;s SQLite-first defaults, safe backups, Litestream v0.5 and its VFS, replication options (LiteFS, rqlite, dqlite, libSQL, D1), database-per-tenant designs, schema changes, and when to pick Postgres instead.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>SQLite in production: one file, one writer, and how far that goes</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>19 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#what-sqlite-is-mechanically">What SQLite is,
+mechanically</a><a href="#journals-how-sqlite-stays-crash-safe">Journals: how SQLite
+stays crash-safe</a><a href="#concurrency-one-writer-at-a-time">Concurrency: one writer at
+a time</a><a href="#settings-that-matter">Settings that matter</a><a href="#performance-what-changes-when-the-database-is-in-process">Performance: what changes when the database is in-process</a><a href="#durability-the-machine-is-the-risk">Durability: the machine
+is the risk</a><a href="#replication-and-high-availability-options">Replication and
+high availability options</a><a href="#patterns-where-sqlite-shines">Patterns where SQLite
+shines</a><a href="#schema-changes">Schema changes</a><a href="#when-to-choose-something-else">When to choose something
+else</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 19 min left</div>
+      </nav>
+      <article class="article" data-slug="sqlite-in-production" data-minutes="19">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/databases.html">Databases</a> · December 13, 2026 · 19 min</div>
+        <h1>SQLite in production: one file, one writer, and how far that goes</h1>
+        <p class="dek">When and how to run SQLite as the main database for a server application. Covers how SQLite works (a library, one file, B-tree pages, the VFS), rollback journal versus WAL, the single-writer model and SQLITE_BUSY, BEGIN IMMEDIATE and connection patterns, checkpoint starvation, production PRAGMAs and their durability trade-offs, STRICT tables and other defaults to fix, why N+1 queries stop hurting, Expensify&#x27;s 4M QPS benchmark and Rails 8&#x27;s SQLite-first defaults, safe backups, Litestream v0.5 and its VFS, replication options (LiteFS, rqlite, dqlite, libSQL, D1), database-per-tenant designs, schema changes, and when to pick Postgres instead.</p>
+<p>For most of its life SQLite was filed under “embedded”: the database
+inside your phone, your browser and your desktop apps, not something
+you’d put behind a web application. That has changed. Servers now have
+dozens of cores, hundreds of gigabytes of RAM and NVMe drives that do
+hundreds of thousands of I/O operations per second, and a single machine
+can handle the traffic of most products. Tools such as Litestream solved
+the “what if the machine dies” problem by streaming changes to object
+storage. Rails 8 shipped in November 2024 with SQLite as a
+production-ready default, including for its job queue, cache and
+WebSocket pub/sub. And SQLite’s own guidance says any site with fewer
+than 100,000 hits a day should work fine, calling that figure
+conservative. This reading explains how SQLite actually behaves under a
+server workload, which settings matter, how to keep data safe, and where
+the model stops working so you know when to reach for Postgres
+instead.</p>
+<h2 id="what-sqlite-is-mechanically">1. What SQLite is,
+mechanically</h2>
+<p>SQLite is a <strong>library</strong>, not a server. Your application
+links it in and calls functions; there’s no separate process, no socket,
+no authentication, no connection limit to configure. A query is a
+function call that reads pages from a file.</p>
+<p>The whole database (every table, every index, the schema) lives in
+<strong>one ordinary file</strong>. Internally that file is a sequence
+of fixed-size <strong>pages</strong> (4,096 bytes by default). Each
+table is a B-tree keyed by its integer <code>rowid</code> (or by the
+primary key, for <code>WITHOUT ROWID</code> tables), and each index is a
+separate B-tree. A layer called the <strong>pager</strong> reads and
+writes pages and handles transactions and caching, and underneath it the
+<strong>VFS</strong> (virtual file system) abstracts the operating
+system: opening files, reading, writing, syncing and locking. The VFS is
+a plug-in point, which matters later, since tools like Litestream’s
+read-replica VFS replace it to read pages from somewhere other than a
+local disk.</p>
+<p>SQLite’s limits are generous. The maximum database size is about 281
+TB (2^48 bytes), though SQLite’s own documentation suggests considering
+a client/server database once you approach a terabyte, partly because
+filesystems and backups get awkward at that size.</p>
+<p>Because SQLite is so widely deployed, it is also among the most
+heavily tested pieces of software in existence, which is part of why
+people trust it with production data.</p>
+<h2 id="journals-how-sqlite-stays-crash-safe">2. Journals: how SQLite
+stays crash-safe</h2>
+<p>SQLite has two ways of making transactions atomic and durable. The
+WAL and crash recovery reading covers the theory; here is what matters
+in practice.</p>
+<p><strong>Rollback journal (the default).</strong> Before changing a
+page in the database file, SQLite copies the original page into a
+separate <code>-journal</code> file and syncs it. Then it writes the new
+page in place. If the process crashes mid-transaction, the next open
+finds the journal and copies the original pages back. Readers and
+writers block each other: while a writer is committing, readers wait,
+and while readers are active, the writer can’t commit.</p>
+<p><strong>Write-ahead log (WAL mode).</strong> New page versions are
+<strong>appended</strong> to a separate <code>-wal</code> file instead
+of overwriting the database. A commit is just an append plus a sync of
+the WAL. Readers look up each page in a small shared-memory index (the
+<code>-shm</code> file) to see whether a newer version exists in the
+WAL, and otherwise read the main file. Each reader sees a consistent
+snapshot as of when its transaction started. Periodically a
+<strong>checkpoint</strong> copies WAL pages back into the main database
+file so the WAL can be reset.</p>
+<p>WAL mode is what makes SQLite viable for servers:</p>
+<ul>
+<li><strong>Readers don’t block the writer and the writer doesn’t block
+readers.</strong> You can have many concurrent readers and one writer at
+the same time.</li>
+<li><strong>Commits are faster</strong>, because they are sequential
+appends and need fewer syncs.</li>
+</ul>
+<p>WAL mode has requirements. All processes must be on the same machine,
+because the shared-memory index doesn’t work across a network
+filesystem. The database becomes three files (<code>app.db</code>,
+<code>app.db-wal</code>, <code>app.db-shm</code>), and you must never
+copy just the first one while the database is in use.</p>
+<h2 id="concurrency-one-writer-at-a-time">3. Concurrency: one writer at
+a time</h2>
+<p>This is the constraint everything else revolves around.
+<strong>SQLite allows only one write transaction at a time per
+database.</strong> Readers are unlimited, but writers take turns.</p>
+<p>That sounds worse than it is. A typical write transaction (insert a
+row, update a counter) takes microseconds to a few milliseconds on an
+NVMe drive. A single writer that commits in half a millisecond can do
+around 2,000 separate transactions a second; batching several writes
+into one transaction raises that a lot further. Most web applications
+write far less than that. SQLite’s own checklist puts it simply: if you
+have many concurrent writers that can’t take turns, choose a
+client/server database. If they can take turns, SQLite is probably
+fine.</p>
+<h3 id="sqlite_busy-and-busy_timeout">SQLITE_BUSY and busy_timeout</h3>
+<p>When a connection wants to write while another holds the write lock,
+SQLite returns <code>SQLITE_BUSY</code> immediately by default. Almost
+every production setup should set a <strong>busy timeout</strong>
+(<code>PRAGMA busy_timeout = 5000;</code>), which makes SQLite wait and
+retry for up to that many milliseconds before giving up. Without it
+you’ll see sporadic “database is locked” errors under modest load.</p>
+<h3 id="the-deferred-transaction-trap">The deferred-transaction
+trap</h3>
+<p>There’s a subtler problem. By default <code>BEGIN</code> starts a
+<strong>deferred</strong> transaction: it takes no lock until the first
+statement, and it starts as a read transaction. If the transaction reads
+first and then tries to write, it must <strong>upgrade</strong> to a
+write lock. In WAL mode, if another connection committed a write since
+this transaction’s snapshot was taken, the upgrade can’t succeed,
+because this transaction’s reads are now stale. SQLite returns
+<code>SQLITE_BUSY</code> <strong>immediately</strong>, and the busy
+timeout doesn’t help, since waiting can’t fix a stale snapshot.
+Applications see this as random “database is locked” errors under
+concurrent load, even with a busy timeout set.</p>
+<p>The fix is to start any transaction that <strong>might write</strong>
+with <code>BEGIN IMMEDIATE</code>, which takes the write lock up front
+(waiting for it under the busy timeout) so the snapshot can’t go stale.
+Rails 8 made IMMEDIATE the default for its SQLite adapter for exactly
+this reason.</p>
+<h3 id="connection-patterns">Connection patterns</h3>
+<p>Common designs for a server process:</p>
+<ul>
+<li><strong>One writer connection, a pool of reader
+connections.</strong> Route all writes through a single connection
+(often behind a mutex or a queue) and serve reads from a pool. Writes
+never contend with each other, and readers run in parallel. Many Go and
+Rust services use this pattern.</li>
+<li><strong>Keep write transactions short.</strong> Never hold a write
+transaction open across a network call, a slow computation or user
+think-time. Do the work first, then open the transaction, write, and
+commit.</li>
+<li><strong>Batch writes.</strong> If you ingest events, collect them
+for a few milliseconds and insert them in one transaction. A commit
+costs about the same for one row or a thousand.</li>
+</ul>
+<h3 id="checkpoint-starvation">Checkpoint starvation</h3>
+<p>In WAL mode, a checkpoint can only copy pages that no active reader
+still needs. If there is always at least one read transaction open (a
+long-running report, a leaked transaction, a constant stream of
+overlapping reads), the checkpoint can never finish, and the WAL file
+<strong>grows without bound</strong>. Reads also slow down as the WAL
+index grows. SQLite runs an automatic checkpoint when the WAL reaches
+1,000 pages by default (<code>wal_autocheckpoint</code>), but it can’t
+complete if it’s starved. Monitor WAL file size, avoid long read
+transactions, and if needed run
+<code>PRAGMA wal_checkpoint(TRUNCATE)</code> during a quiet moment.</p>
+<h2 id="settings-that-matter">4. Settings that matter</h2>
+<p>SQLite’s defaults favour backward compatibility over modern server
+use. A typical production setup runs these when each connection
+opens:</p>
+<pre class="sql"><code>PRAGMA journal_mode = WAL;        -- persistent: stored in the file once set
+PRAGMA synchronous = NORMAL;      -- see below
+PRAGMA busy_timeout = 5000;       -- wait up to 5 s for locks
+PRAGMA foreign_keys = ON;         -- off by default, per connection
+PRAGMA cache_size = -64000;       -- negative = KiB, so about 64 MB per connection
+PRAGMA temp_store = MEMORY;       -- temp tables and indexes in RAM
+PRAGMA mmap_size = 268435456;     -- optional: memory-map up to 256 MB for reads</code></pre>
+<p>A few deserve explanation.</p>
+<p><strong>synchronous.</strong> With <code>FULL</code>, SQLite syncs
+the WAL on every commit; with <code>NORMAL</code> in WAL mode, it syncs
+only at checkpoints. <code>NORMAL</code> is much faster. It is still
+safe against <strong>application crashes</strong>: a committed
+transaction is in the WAL in the OS page cache and survives a process
+crash. It is not fully durable against <strong>power loss or a kernel
+crash</strong>: the last few transactions before the failure can be
+rolled back, though the database is never corrupted. For many web apps
+that trade-off is acceptable, especially with off-machine replication
+(which itself is asynchronous). For financial ledgers, use
+<code>FULL</code>.</p>
+<p><strong>foreign_keys.</strong> Foreign key enforcement is
+<strong>off</strong> by default for historical reasons and must be
+turned on for every connection. Many teams discover this after their
+data already has orphaned rows.</p>
+<p><strong>Types and STRICT tables.</strong> SQLite uses <strong>type
+affinity</strong>: a column declared <code>INTEGER</code> will happily
+store the string <code>'hello'</code>. Since version 3.37 (2021),
+<code>CREATE TABLE ... STRICT</code> enforces declared types
+(<code>INTEGER</code>, <code>REAL</code>, <code>TEXT</code>,
+<code>BLOB</code>, <code>ANY</code>) and rejects mismatches. Use STRICT
+tables for new schemas.</p>
+<p><strong>Query planner statistics.</strong> Run
+<code>PRAGMA optimize;</code> periodically (for example when closing
+long-lived connections, or on a timer) so the planner has up-to-date
+statistics; the query optimizer and indexing readings explain why that
+matters.</p>
+<p><strong>Space reclamation.</strong> Deleting data doesn’t shrink the
+file; freed pages go on a free list and are reused. <code>VACUUM</code>
+rebuilds the file (and needs exclusive access and free disk space
+roughly equal to the database). <code>auto_vacuum = INCREMENTAL</code>
+plus <code>PRAGMA incremental_vacuum</code> lets you reclaim space
+gradually.</p>
+<h2 id="performance-what-changes-when-the-database-is-in-process">5.
+Performance: what changes when the database is in-process</h2>
+<p>The biggest performance difference isn’t raw throughput, it’s
+<strong>latency per query</strong>. With Postgres or MySQL, every query
+is a network round trip plus protocol parsing, often a fraction of a
+millisecond within a data centre. With SQLite, a point lookup on a
+cached page is a function call that completes in microseconds.</p>
+<p>That changes how you write code. SQLite’s documentation has a page
+titled “Many Small Queries Are Efficient In SQLite”, whose argument is
+that the <strong>N+1 query pattern</strong>, a performance disaster over
+a network, is fine when each query costs microseconds. You can write
+straightforward code that runs a query per item and not pay for it. You
+also skip connection poolers, network timeouts and a whole class of
+failure modes.</p>
+<p>How far can one machine go? Expensify published “Scaling SQLite to 4M
+QPS on a single server” in January 2018. On a bare-metal machine with
+<strong>192 physical cores</strong> (384 with hyperthreading), <strong>1
+TB of RAM</strong> and NVMe storage, they ran about <strong>4 million
+queries per second</strong> of simple reads against a 10-billion-row,
+447 GB database, and also tested a 30-billion-row, 1.3 TB database
+larger than RAM. They made a handful of SQLite modifications (such as
+disabling POSIX advisory locks and the global malloc lock, and extending
+the maximum memory map size), but said most of the gain came from BIOS
+and kernel power settings. The same EC2 test topped out around 1.5
+million QPS. That is a read benchmark, not a write one, and Expensify
+wraps SQLite in its own replication layer called
+<strong>Bedrock</strong>, but it shows that the engine itself is rarely
+the bottleneck for reads.</p>
+<p>Rails 8 is the most visible bet on this model. Its release post (“No
+PaaS Required”, 7 November 2024) describes an improved SQLite adapter
+with WAL and IMMEDIATE transactions by default, and the “Solid” trio of
+database-backed replacements for Redis: Solid Cache, which stores
+fragment caches on disk (Basecamp runs it with 10 TB of cache and a
+60-day retention window, and reports P95 render times halved); Solid
+Queue, which runs 20 million jobs a day for HEY; and Solid Cable for
+WebSocket pub/sub. Those large deployments run on MySQL, but all three
+work on SQLite for smaller apps, so a whole application, including jobs
+and cache, can be one process and a few files.</p>
+<h2 id="durability-the-machine-is-the-risk">6. Durability: the machine
+is the risk</h2>
+<p>With a single SQLite file, your database is as durable as the disk it
+sits on. A failed drive, a deleted VM or a bad deploy that runs
+<code>rm</code> is total loss unless you have copies elsewhere. So
+backups are not optional.</p>
+<h3 id="taking-a-correct-copy">Taking a correct copy</h3>
+<p>Never <code>cp</code> a live database file. You may copy a
+half-written page, miss the WAL, or copy the <code>-wal</code> and main
+file at inconsistent moments. Use one of:</p>
+<ul>
+<li>The <strong>online backup API</strong> (<code>.backup</code> in the
+shell, <code>sqlite3_backup_*</code> in code), which copies a consistent
+snapshot while the database is in use.</li>
+<li><strong><code>VACUUM INTO 'backup.db'</code></strong>, which writes
+a compacted, consistent copy to a new file.</li>
+<li><strong>Filesystem or volume snapshots</strong>, if they are atomic
+across all three files.</li>
+</ul>
+<p>Then copy the result off the machine and test restores regularly.</p>
+<h3 id="continuous-replication-with-litestream">Continuous replication
+with Litestream</h3>
+<p>Periodic backups lose everything since the last one.
+<strong>Litestream</strong>, created by Ben Johnson and now maintained
+at Fly.io, streams changes continuously to object storage (S3, Google
+Cloud Storage, Azure Blob and others). It runs as a separate process
+next to an unmodified application, watches the WAL, and ships new pages
+before checkpoints remove them.</p>
+<figure class="diagram"><svg viewBox="0 0 760 372" role="img" aria-label="A single-server SQLite setup: the application calls SQLite in-process, SQLite writes a database file and write-ahead log on local SSD, a Litestream sidecar ships changes to object storage in compacted levels, and backups can be restored to any point in time or queried in place" font-size="13"><defs><marker id="sq1213" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">SQLite on a server: the database is a library, durability is a sidecar</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Queries are function calls into a local file. Copies off the machine come from streaming the write-ahead log.</text>
+<rect x="24" y="72" width="240" height="68" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect>
+<text x="144" y="96" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">App process</text>
+<text x="144" y="116" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">request handlers + SQLite library</text>
+<text x="144" y="132" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">many readers, one writer</text>
+<line x1="266" y1="106" x2="326" y2="106" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sq1213)"></line>
+<text x="296" y="98" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">no network</text>
+<rect x="330" y="72" width="200" height="68" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect>
+<text x="430" y="96" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Local SSD</text>
+<text x="430" y="118" text-anchor="middle" font-size="11" font-family="ui-monospace, monospace" fill="var(--cds-text-secondary)">app.db + app.db-wal</text>
+<line x1="430" y1="142" x2="430" y2="176" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sq1213)"></line>
+<rect x="330" y="180" width="200" height="56" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="430" y="203" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Litestream sidecar</text>
+<text x="430" y="222" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">reads WAL, writes LTX files</text>
+<line x1="532" y1="208" x2="576" y2="208" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sq1213)"></line>
+<rect x="580" y="150" width="156" height="116" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="658" y="174" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">Object storage</text>
+<text x="658" y="198" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">L0 uploads every 1 s</text>
+<text x="658" y="218" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">L1 30 s, L2 5 min</text>
+<text x="658" y="238" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">L3 1 h, snapshots</text>
+<line x1="620" y1="268" x2="500" y2="294" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sq1213)"></line>
+<line x1="680" y1="268" x2="680" y2="292" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#sq1213)"></line>
+<rect x="360" y="296" width="200" height="40" rx="8" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.1" stroke-dasharray="4 3"></rect>
+<text x="460" y="320" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">restore to a point in time</text>
+<rect x="580" y="296" width="156" height="40" rx="8" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.1" stroke-dasharray="4 3"></rect>
+<text x="658" y="320" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">VFS: query in place</text>
+<text x="24" y="180" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">The trade you are making</text>
+<text x="24" y="202" font-size="11.5" fill="var(--cds-text-secondary)">+ microsecond queries, no N+1 penalty</text>
+<text x="24" y="222" font-size="11.5" fill="var(--cds-text-secondary)">+ one file to back up, test, copy</text>
+<text x="24" y="242" font-size="11.5" fill="var(--cds-text-secondary)">- one writer at a time</text>
+<text x="24" y="262" font-size="11.5" fill="var(--cds-text-secondary)">- one machine: scale up, not out</text>
+<text x="24" y="282" font-size="11.5" fill="var(--cds-text-secondary)">- failover is a restore, not a promotion</text>
+<text x="24" y="360" font-size="11.5" fill="var(--cds-text-secondary)">Litestream v0.5 level timings from Fly.io's release notes and VFS post; a lost machine loses at most the last unshipped second or so.</text>
+</svg></figure>
+<p>Litestream v0.5.0, released in late 2025, reworked its storage
+format:</p>
+<ul>
+<li>Changes are shipped as <strong>LTX files</strong>: ordered ranges of
+pages, compressed page by page, with an index at the end so single pages
+can be fetched without downloading the whole file.</li>
+<li>Files are <strong>compacted in levels</strong>: level 0 files are
+uploaded about every second; level 1 compacts 30-second windows, level 2
+compacts level 1 files over 5 minutes, and level 3 over an hour,
+alongside periodic snapshots. Fly says a point-in-time restore typically
+needs only “a dozen or so files”.</li>
+<li>Old concepts like “generations” are gone in favour of a
+monotonically increasing transaction ID, and each database now has a
+single replica destination.</li>
+</ul>
+<p>In December 2025 Fly followed with the <strong>Litestream
+VFS</strong>: a SQLite extension that lets you open a database
+<strong>directly from its backups</strong> in object storage. It builds
+a page index from the small LTX trailers, fetches pages on demand with
+HTTP range requests, caches hot pages (B-tree interior pages are read
+constantly) in an LRU, and can query the database <strong>as of a past
+time</strong> with a pragma such as
+<code>PRAGMA litestream_time = '5 minutes ago'</code>. That makes “what
+did this row look like before the bad UPDATE?” a query rather than a
+restore. It’s read-only; the normal Litestream process still handles
+writes.</p>
+<p>Two caveats. Replication is <strong>asynchronous</strong>: if the
+machine dies, you lose whatever hadn’t shipped yet, typically around a
+second of writes. And Litestream is a <strong>backup and
+restore</strong> tool, not failover: after a failure, you restore on a
+new machine, which takes time proportional to the database size.</p>
+<h2 id="replication-and-high-availability-options">7. Replication and
+high availability options</h2>
+<p>If you need more than one machine (read replicas near users, or
+faster failover), several projects add replication to SQLite, each with
+different trade-offs. This space moves quickly, so check each project’s
+current status.</p>
+<ul>
+<li><strong>LiteFS</strong> (Fly.io) is a FUSE filesystem that
+intercepts SQLite writes on a primary node and replicates them to
+replicas, with a lease deciding which node is primary. Replicas serve
+reads; writes must go to the primary.</li>
+<li><strong>rqlite</strong> wraps SQLite in a server that replicates SQL
+statements through <strong>Raft</strong> (see the Raft reading), giving
+a strongly consistent, fault-tolerant cluster with an HTTP API. You give
+up the in-process latency, because it’s a networked database again.</li>
+<li><strong>dqlite</strong> (Canonical) is a C library that adds Raft
+replication to SQLite and is used inside LXD.</li>
+<li><strong>Bedrock</strong> (Expensify) replicates SQLite across nodes
+and data centres with its own consensus layer.</li>
+<li><strong>libSQL / Turso</strong> is a fork of SQLite with server mode
+and <strong>embedded replicas</strong>, where an application keeps a
+local SQLite copy that syncs from a remote primary.</li>
+<li><strong>Cloudflare D1</strong> is a managed SQLite-based database
+for Workers, and Cloudflare’s <strong>Durable Objects</strong> can each
+have their own SQLite storage. That fits the per-entity model
+below.</li>
+</ul>
+<p>The pattern to notice: as soon as you replicate writes synchronously
+across machines, you’re paying network latency on writes again. Most
+SQLite-in-production setups accept a single primary for writes, local
+reads, and asynchronous copies for durability and read scaling.</p>
+<h2 id="patterns-where-sqlite-shines">8. Patterns where SQLite
+shines</h2>
+<p><strong>Single-server applications.</strong> Internal tools, SaaS
+products with modest write rates, content sites, personal projects that
+grow up. One VM, one process, one file, Litestream to S3. Deployment and
+operations are drastically simpler than running a managed Postgres
+cluster.</p>
+<p><strong>Database per tenant or per user.</strong> Instead of one big
+database with a <code>tenant_id</code> column everywhere, give each
+tenant its own SQLite file. Tenant isolation is physical, a noisy tenant
+only contends with itself, per-tenant backup, export, deletion and
+migration are file operations, and each file stays small. The cost is
+that cross-tenant queries (analytics, admin dashboards) need a separate
+pipeline, and schema migrations have to run across thousands of files.
+Platforms such as Cloudflare Durable Objects and Turso lean into this
+model.</p>
+<p><strong>Read-heavy sites at the edge.</strong> Ship a read-only
+SQLite file to many locations (or use embedded replicas) and serve reads
+locally. Write to a central primary.</p>
+<p><strong>Queues, caches and local state.</strong> SQLite makes a good
+job queue or cache for a single-node app, and a good local store for
+agents, CLIs and services that need durable state without a database
+server.</p>
+<p><strong>Application file format and data interchange.</strong> The
+SQLite team recommends it as an application file format, and it’s a far
+better format for shipping datasets than CSV: typed, indexed, queryable,
+and one file.</p>
+<h2 id="schema-changes">9. Schema changes</h2>
+<p>SQLite’s <code>ALTER TABLE</code> supports only a few operations:
+renaming tables and columns, adding columns (with restrictions), and
+since 3.35 (2021) dropping columns in simple cases. For anything else,
+such as changing a column’s type, adding a constraint, or changing a
+primary key, SQLite’s documentation describes a generalised
+procedure:</p>
+<ol type="1">
+<li>Begin a transaction (with foreign key enforcement temporarily
+disabled).</li>
+<li>Create a new table with the desired schema.</li>
+<li>Copy data across with
+<code>INSERT INTO new SELECT ... FROM old</code>.</li>
+<li>Drop the old table and rename the new one.</li>
+<li>Recreate indexes, triggers and views, run
+<code>PRAGMA foreign_key_check</code>, and commit.</li>
+</ol>
+<p>Because the whole thing runs in one transaction, it’s atomic, but it
+holds the write lock for the duration of the copy, so large tables mean
+a long write pause. For big tables, the expand-contract and batched
+backfill ideas from the online schema migrations reading still apply:
+add new columns, backfill in small transactions, switch reads, then
+remove old columns later. In database-per-tenant designs, migration
+tooling must apply changes to every file and cope with some files being
+on an older version for a while.</p>
+<h2 id="when-to-choose-something-else">10. When to choose something
+else</h2>
+<p>SQLite’s own checklist is short and good:</p>
+<ol type="1">
+<li><strong>Is the data separated from the application by a
+network?</strong> If many machines need to write to the same database
+directly, choose a client/server database. In particular, <strong>don’t
+put SQLite on a network filesystem</strong> (NFS, SMB and similar): file
+locking on them is often unreliable, which can corrupt the database, and
+WAL mode doesn’t work there at all.</li>
+<li><strong>Many concurrent writers that can’t take turns?</strong>
+Choose client/server. Postgres’s row-level locking and MVCC let many
+transactions write different rows simultaneously.</li>
+<li><strong>Data too big for one file to be comfortable?</strong> Into
+the terabytes, client/server databases spread data across files and
+volumes and have better tools for it.</li>
+<li><strong>Otherwise, SQLite.</strong></li>
+</ol>
+<p>Some practical additions:</p>
+<ul>
+<li><strong>You need automatic failover in seconds.</strong> A
+single-node SQLite setup fails over by restoring, which takes minutes.
+If your availability target can’t tolerate that, you need a replicated
+database (managed Postgres with a standby, or one of the replicated
+SQLite systems with their own trade-offs).</li>
+<li><strong>Many services share the database.</strong> SQLite works best
+when one application owns the file. If several services need the same
+data, they need a server in front of it anyway.</li>
+<li><strong>You rely on Postgres features.</strong> Rich types,
+extensions (PostGIS, pgvector), mature online DDL, fine-grained roles
+and logical replication to analytics systems.</li>
+<li><strong>Your team’s operational tooling assumes a database
+server.</strong> Monitoring, access control, migration tools and on-call
+runbooks all differ. That’s a real cost, though often a smaller one than
+people expect.</li>
+</ul>
+<p>The honest summary is that SQLite moves complexity out of operations
+and into a few design decisions: one writer, one machine, asynchronous
+copies. If those fit your product, the result is faster and simpler than
+the default stack. If they don’t, no amount of tuning will make SQLite
+into a distributed database.</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>SQLite is a library that reads and writes one file of B-tree pages.
+There’s no server, no network hop and no connection management, so
+queries cost microseconds and N+1 patterns stop hurting.</li>
+<li>Use <strong>WAL mode</strong>: readers and the single writer don’t
+block each other and commits are fast appends. Keep processes on one
+machine and never copy the main file alone.</li>
+<li>Only <strong>one write transaction runs at a time</strong>. Set
+<code>busy_timeout</code>, start write transactions with <strong>BEGIN
+IMMEDIATE</strong> to avoid upgrade failures, keep them short, batch
+writes, and consider a single writer connection plus a reader pool.
+Watch for checkpoint starvation and a growing WAL.</li>
+<li>Fix the defaults: <code>synchronous=NORMAL</code> (fast, safe
+against app crashes, may lose the last commits on power loss) or
+<code>FULL</code> for ledgers, <code>foreign_keys=ON</code>, STRICT
+tables, <code>PRAGMA optimize</code>.</li>
+<li>One machine is fast: Expensify measured about 4M simple reads per
+second on a 192-core server, and Rails 8 makes SQLite a production
+default, with database-backed cache, queue and pub/sub.</li>
+<li>Durability is your job: use the backup API or
+<code>VACUUM INTO</code>, and stream changes with
+<strong>Litestream</strong> (v0.5: LTX files compacted at 1 s, 30 s, 5
+min and 1 h, plus a VFS that queries backups in place and at past
+times). Replication is asynchronous and failover is a restore.</li>
+<li>For more than one machine, LiteFS, rqlite, dqlite, Bedrock, libSQL
+and D1 trade some of SQLite’s simplicity for replication. Choose
+Postgres when many machines or services must write, writes can’t take
+turns, data is in the terabytes, or you need fast automatic
+failover.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Take one service you run today. What is its peak write rate, and how
+long does a typical write transaction take? Could those writes take
+turns behind one writer, and what would you batch?</li>
+<li>Your SQLite-backed app starts throwing “database is locked” errors
+under load even though <code>busy_timeout</code> is set to 5 seconds.
+What are the two most likely causes, and how would you tell them
+apart?</li>
+<li>Litestream’s replication is asynchronous and failover means
+restoring onto a new machine. Write down the recovery point and recovery
+time you’d actually get for a 20 GB database, and decide whether your
+product can accept them.</li>
+<li>You’re building a B2B product with 5,000 customers. Compare one
+shared Postgres database with a SQLite file per customer, covering
+isolation, migrations, analytics, backups and noisy neighbours. Which
+would you pick and why?</li>
+<li>Which of your systems currently use Redis only as a job queue or
+cache? What would you gain and lose by moving them into the main
+database, as Rails 8’s Solid Queue and Solid Cache do?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>SQLite, “Appropriate Uses For SQLite” (100K hits/day guidance, size
+limit, client/server checklist).
+https://www.sqlite.org/whentouse.html</li>
+<li>SQLite documentation: “Write-Ahead Logging”, “File Locking and
+Concurrency”, “PRAGMA Statements”, “STRICT Tables”, “ALTER TABLE”
+(generalised schema change procedure), “Many Small Queries Are Efficient
+In SQLite”, “Online Backup API”, “How SQLite Is Tested”.
+https://www.sqlite.org/docs.html</li>
+<li>Fly.io blog, “Litestream v0.5.0 is Here”, 2025.
+https://fly.io/blog/litestream-v050-is-here/</li>
+<li>Fly.io blog, “Litestream VFS”, 11 December 2025.
+https://fly.io/blog/litestream-vfs/</li>
+<li>David Barrett, “Scaling SQLite to 4M QPS on a single server (EC2 vs
+Bare Metal)”, Expensify blog, 8 January 2018.
+https://use.expensify.com/blog/scaling-sqlite-to-4m-qps-on-a-single-server</li>
+<li>Ruby on Rails, “Rails 8.0: No PaaS Required”, 7 November 2024.
+https://rubyonrails.org/2024/11/7/rails-8-no-paas-required</li>
+<li>Ben Johnson, “Why I Built Litestream”, 2021; Fly.io LiteFS
+documentation.</li>
+<li>rqlite, dqlite, Expensify Bedrock, libSQL/Turso and Cloudflare D1 /
+Durable Objects documentation.</li>
+<li>Simon Willison’s weblog, notes on Litestream and SQLite in
+production.</li>
+</ul>
+<p><em>Verification note: SQLite’s appropriate-uses guidance and
+checklist, the Litestream v0.5 format and compaction levels, the
+Litestream VFS behaviour, Expensify’s hardware and benchmark figures,
+and the Rails 8 claims (WAL and IMMEDIATE defaults, Solid Cache at
+Basecamp, Solid Queue at HEY) were checked against the original pages
+today. SQLite internals, PRAGMA behaviour, the deferred-transaction
+upgrade issue, STRICT tables in 3.37 and DROP COLUMN in 3.35, and the
+descriptions of LiteFS, rqlite, dqlite, Bedrock, libSQL and D1 are from
+memory and project documentation. Replication projects change quickly,
+so check their current status before relying on them.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/databases.html">Databases</a><a class="chip" href="/topics/infrastructure.html">Infrastructure</a></div>
+          <div class="daynav"><a href="/reading/ddos-defense.html"><div class="kicker">← Older · Dec 12</div><div class="t">DDoS defence: absorbing floods from the network edge to the origin</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
