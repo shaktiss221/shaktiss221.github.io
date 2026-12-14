@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unique IDs at scale: auto-increment, UUIDs, Snowflake and UUIDv7 · The Daily Commit</title>
+  <meta name="description" content="How to choose identifiers for rows, events and API resources, and why the choice matters for databases, sharding and security. Covers what an ID has to do, auto-increment and its limits, Flickr&#x27;s ticket servers, random UUIDv4 and collision maths, why random keys hurt B-tree indexes, Twitter&#x27;s Snowflake and Instagram&#x27;s in-Postgres variant, clock problems and worker IDs, UUIDv7 under RFC 9562 and Postgres 18&#x27;s uuidv7(), ULID, KSUID and ObjectId, hot spots in range-partitioned stores, enumeration and information leaks, public versus internal IDs, encodings and prefixed IDs, and a decision guide.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Unique IDs at scale: auto-increment, UUIDs, Snowflake and UUIDv7</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>18 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#what-an-id-has-to-do">What an ID has to do</a><a href="#auto-increment-simple-until-it-isnt">Auto-increment: simple
+until it isn’t</a><a href="#coordinated-schemes-ticket-servers-and-block-allocation">Coordinated schemes: ticket servers and block allocation</a><a href="#random-uuids-no-coordination-at-all">Random UUIDs: no
+coordination at all</a><a href="#why-random-keys-hurt-b-trees">Why random keys hurt
+B-trees</a><a href="#time-ordered-ids-snowflake-and-friends">Time-ordered IDs:
+Snowflake and friends</a><a href="#uuidv7-and-the-other-128-bit-formats">UUIDv7 and the other
+128-bit formats</a><a href="#when-time-ordered-keys-become-a-problem">When time-ordered
+keys become a problem</a><a href="#ids-as-part-of-your-api-and-security-surface">IDs as part of
+your API and security surface</a><a href="#choosing">Choosing</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 18 min left</div>
+      </nav>
+      <article class="article" data-slug="unique-id-generation" data-minutes="18">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/distributed-systems.html">Distributed Systems</a> · December 14, 2026 · 18 min</div>
+        <h1>Unique IDs at scale: auto-increment, UUIDs, Snowflake and UUIDv7</h1>
+        <p class="dek">How to choose identifiers for rows, events and API resources, and why the choice matters for databases, sharding and security. Covers what an ID has to do, auto-increment and its limits, Flickr&#x27;s ticket servers, random UUIDv4 and collision maths, why random keys hurt B-tree indexes, Twitter&#x27;s Snowflake and Instagram&#x27;s in-Postgres variant, clock problems and worker IDs, UUIDv7 under RFC 9562 and Postgres 18&#x27;s uuidv7(), ULID, KSUID and ObjectId, hot spots in range-partitioned stores, enumeration and information leaks, public versus internal IDs, encodings and prefixed IDs, and a decision guide.</p>
+<p>Every row, event, order and API resource needs an identifier, and the
+first one you pick usually stays forever. It ends up in URLs, logs,
+foreign keys, partner integrations and customer support tickets. Picking
+it is a small decision with long consequences: the ID scheme decides
+whether two servers can create records without talking to each other,
+whether inserts stay fast as tables grow, whether your data can be
+sharded later, and whether anyone can count your customers by looking at
+their invoice numbers. The industry has cycled through several answers,
+from database auto-increment, through Flickr’s “ticket servers”, random
+UUIDs and Twitter’s Snowflake, to the time-ordered UUIDv7 that was
+standardised in 2024 and built into Postgres 18 in 2025. This reading
+explains how each scheme works, what it costs, and how to choose.</p>
+<h2 id="what-an-id-has-to-do">1. What an ID has to do</h2>
+<p>Before comparing schemes, it helps to list the properties people
+actually care about. No scheme has all of them.</p>
+<ol type="1">
+<li><strong>Uniqueness.</strong> Within its scope (a table, a whole
+system, the world), forever, including across backups, restores, merges
+and migrations.</li>
+<li><strong>Generation without coordination.</strong> Can any server, or
+even a client device, create an ID on its own, or does it need to ask a
+central authority?</li>
+<li><strong>Size.</strong> 8 bytes or 16? IDs are repeated in every
+index and every foreign key, so size multiplies.</li>
+<li><strong>Ordering.</strong> Are IDs roughly sortable by creation
+time? That makes “newest first” queries, pagination and debugging
+easier, and it matters a lot for index performance.</li>
+<li><strong>Index locality.</strong> Do new IDs land near each other in
+a B-tree, or scattered across it?</li>
+<li><strong>Opacity.</strong> What does an ID reveal: how many records
+exist, how fast you’re growing, when a record was created, which server
+created it? Can an attacker guess other valid IDs?</li>
+<li><strong>Representation.</strong> How does it look in a URL, a JSON
+payload, a log line or a support call? Does it survive JavaScript’s
+number type?</li>
+</ol>
+<p>Different parts of a system weigh these differently. An internal join
+key cares about size and locality. A public API ID cares about opacity
+and representation. An event ID in a distributed log cares about
+coordination-free generation. You don’t have to use one scheme for all
+of them.</p>
+<h2 id="auto-increment-simple-until-it-isnt">2. Auto-increment: simple
+until it isn’t</h2>
+<p>The default in most databases is an integer that the database
+increments for each insert (<code>SERIAL</code> or, better,
+<code>GENERATED ... AS IDENTITY</code> in Postgres;
+<code>AUTO_INCREMENT</code> in MySQL).</p>
+<p>Strengths:</p>
+<ul>
+<li><strong>Small</strong>: 8 bytes as a <code>bigint</code> (use
+<code>bigint</code>, not 32-bit <code>int</code>; running out of 2.1
+billion values is a well-known and painful outage).</li>
+<li><strong>Perfect locality</strong>: every new key is the largest so
+far, so inserts append to the rightmost leaf of the index.</li>
+<li><strong>Human-friendly</strong>: short, readable, easy to say on a
+phone.</li>
+</ul>
+<p>Weaknesses appear as systems grow:</p>
+<ul>
+<li><strong>One authority.</strong> The database that owns the sequence
+must hand out every ID. That’s fine for one primary, but if you shard,
+every shard has its own sequence and IDs collide across shards unless
+you partition the number space. Merging two databases, or importing data
+from another environment, becomes a renumbering project.</li>
+<li><strong>No IDs before the insert.</strong> The application only
+learns the ID after writing, which complicates creating graphs of
+related objects in one go, idempotent retries, and offline clients.</li>
+<li><strong>Information leaks.</strong> Sequential IDs reveal volume. If
+your invoice is number 10,450 and next month’s is 11,200, a competitor
+knows your monthly sales. (Statisticians estimated German tank
+production in World War II from serial numbers the same way.) They also
+make enumeration trivial: if <code>/orders/1001</code> exists, try
+<code>/orders/1002</code>. That’s only a vulnerability if authorization
+is broken (see the authorization reading), but sequential IDs make
+broken authorization much easier to find and exploit.</li>
+<li><strong>Gaps and assumptions.</strong> Sequences skip numbers after
+rollbacks and crashes. Code that assumes “no gaps” or “ID order is
+commit order” will eventually be wrong: a transaction that got ID 100
+can commit after one that got ID 101.</li>
+</ul>
+<p>For a single-database application with internal IDs, auto-increment
+<code>bigint</code> is still an excellent choice. The problems start
+with sharding, multi-region writes, offline generation and public
+exposure.</p>
+<h2 id="coordinated-schemes-ticket-servers-and-block-allocation">3.
+Coordinated schemes: ticket servers and block allocation</h2>
+<p>The first scaling answer was to keep a central counter but make it
+cheap and highly available.</p>
+<p><strong>Flickr’s ticket servers</strong> (described in a 2010 post,
+in production since January 2006) are a classic example. Flickr sharded
+data across many MySQL master-master pairs and needed IDs unique across
+all of them. GUIDs were rejected because they were large and indexed
+poorly in MySQL, and Flickr needed its indexes to fit in memory. Instead
+they ran dedicated “ticket” databases, each with a one-row table:</p>
+<pre class="sql"><code>CREATE TABLE Tickets64 (
+  id   bigint(20) unsigned NOT NULL auto_increment,
+  stub char(1) NOT NULL default &#39;&#39;,
+  PRIMARY KEY (id),
+  UNIQUE KEY stub (stub)
+) ENGINE=InnoDB;
+
+REPLACE INTO Tickets64 (stub) VALUES (&#39;a&#39;);
+SELECT LAST_INSERT_ID();</code></pre>
+<p><code>REPLACE INTO</code> deletes and reinserts the single row,
+bumping the auto-increment counter. For availability they ran
+<strong>two</strong> ticket servers, one configured with
+<code>auto-increment-increment = 2, offset = 1</code> (odd numbers) and
+the other with offset 2 (even numbers), and round-robined between them.
+The two counters drift apart a little, so IDs are only roughly
+time-ordered. The author called it “not particularly elegant” but an
+instance of “the dumbest possible thing that will work”.</p>
+<p><strong>Block (hi/lo) allocation</strong> reduces round trips
+further: each application server asks the central counter for a
+<strong>range</strong> (“give me the next 1,000”), then hands out IDs
+from that range locally. The central service is touched once per block,
+and if a server dies, its unused IDs are simply skipped. Many ORMs and
+distributed databases use variations of this.</p>
+<p>Coordinated schemes keep IDs small and mostly ordered, but they add a
+dependency that must be highly available, and ordering is only
+approximate once there are multiple allocators.</p>
+<h2 id="random-uuids-no-coordination-at-all">4. Random UUIDs: no
+coordination at all</h2>
+<p>A <strong>UUID</strong> is a 128-bit identifier, usually written as
+36 characters of hex with hyphens
+(<code>f47ac10b-58cc-4372-a567-0e02b2c3d479</code>). The current
+standard is <strong>RFC 9562</strong> (May 2024), which obsoleted the
+original RFC 4122 and defines versions 1 to 8. The most common is
+<strong>version 4</strong>: 122 random bits, plus 6 fixed bits for
+version and variant.</p>
+<p>Randomness gives you the most important property for distributed
+systems: <strong>any process can generate an ID with no
+coordination</strong>, including mobile clients offline, and IDs can be
+created before the insert. Merging datasets is trivial.</p>
+<p><strong>Will two collide?</strong> With 122 random bits, the birthday
+bound says you’d need to generate on the order of 2.7 × 10^18 UUIDs
+before the chance of even one collision reaches 50%. At a billion IDs
+per second, that takes about 85 years. In practice the risk isn’t the
+maths, it’s a <strong>bad random number generator</strong>: a VM image
+cloned with the same seed, or a non-cryptographic generator. Use the
+operating system’s cryptographic source. RFC 9562 also says
+implementations should not assume UUIDs are hard to guess and that UUIDs
+<strong>must not be used as security capabilities</strong> (identifiers
+whose mere possession grants access).</p>
+<p>The costs are real, though:</p>
+<ul>
+<li><strong>Size.</strong> 16 bytes as a native <code>uuid</code> type,
+twice a <code>bigint</code>, and every secondary index and foreign key
+carries it. Stored as a 36-character string (a common mistake in MySQL),
+it’s more than four times larger and slower to compare.</li>
+<li><strong>Index locality.</strong> This is the big one, and it gets
+its own section next.</li>
+<li><strong>No ordering.</strong> You can’t sort by ID to get creation
+order, so you need a separate timestamp column and index for “newest
+first”.</li>
+</ul>
+<h2 id="why-random-keys-hurt-b-trees">5. Why random keys hurt
+B-trees</h2>
+<p>Most relational databases store tables and indexes as B-trees (see
+the database indexing reading). Where a new key lands in a B-tree
+determines how expensive the insert is.</p>
+<ul>
+<li>With an <strong>increasing</strong> key (auto-increment,
+timestamp-first IDs), every insert goes to the <strong>rightmost leaf
+page</strong>. That page is always hot in memory. When it fills, it
+splits, and the left half is left full and never touched again. The
+working set for inserts is a handful of pages, no matter how big the
+table gets.</li>
+<li>With a <strong>random</strong> key (UUIDv4), each insert goes to a
+<strong>random leaf page</strong> anywhere in the index. Once the index
+is bigger than memory, most inserts need a page that isn’t cached: a
+disk read before the write. Pages split all over the index and tend to
+be left half-full, so the index takes more space. In Postgres, the first
+change to each page after a checkpoint writes a full page image to the
+WAL, so touching many different pages multiplies WAL volume too (see the
+WAL reading).</li>
+</ul>
+<p>The effect is small for tables that fit in memory and grows sharply
+once they don’t. In MySQL’s InnoDB it’s even more pronounced, because
+the table itself is clustered by primary key: a random primary key means
+the <strong>rows themselves</strong> are scattered, not just an index.
+This is the main reason the industry moved towards time-ordered IDs.</p>
+<h2 id="time-ordered-ids-snowflake-and-friends">6. Time-ordered IDs:
+Snowflake and friends</h2>
+<p>The insight behind the next generation is simple: put a
+<strong>timestamp in the high bits</strong>. IDs created later sort
+later, so inserts land near the right edge of the index, and the
+remaining bits make IDs unique without central coordination.</p>
+<figure class="diagram"><svg viewBox="0 0 760 372" role="img" aria-label="Bit layouts of common ID schemes drawn to scale: Snowflake and Instagram IDs are 64 bits with a timestamp then node and sequence fields; UUIDv4 is 128 random bits apart from version and variant; UUIDv7 and ULID start with a 48-bit millisecond timestamp followed by random bits" font-size="13">
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">ID layouts drawn to scale: what goes in the bits</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Timestamp first makes IDs sortable by creation time; the rest keeps two generators from colliding.</text>
+<text x="24" y="79" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Snowflake (Twitter, 2010): 64 bits</text>
+<rect x="24.0" y="86" width="5.6" height="24" fill="var(--cds-chart-axis)" fill-opacity="0.35" stroke="var(--cds-chart-axis)" stroke-width="1"></rect>
+<rect x="29.6" y="86" width="228.1" height="24" fill="var(--cds-chart-categorical-1)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-1)" stroke-width="1"></rect>
+<text x="143.6" y="102" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">ms timestamp</text>
+<rect x="257.6" y="86" width="55.6" height="24" fill="var(--cds-chart-categorical-2)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></rect>
+<text x="285.4" y="102" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">machine</text>
+<rect x="313.2" y="86" width="66.8" height="24" fill="var(--cds-chart-categorical-3)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-3)" stroke-width="1"></rect>
+<text x="346.6" y="102" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">sequence</text>
+<text x="388.0" y="102" font-size="10.5" fill="var(--cds-text-secondary)">1+41+10+12</text>
+<text x="24" y="131" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Instagram (2012): 64 bits, made in Postgres</text>
+<rect x="24.0" y="138" width="228.1" height="24" fill="var(--cds-chart-categorical-1)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-1)" stroke-width="1"></rect>
+<text x="138.0" y="154" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">ms timestamp</text>
+<rect x="252.1" y="138" width="72.3" height="24" fill="var(--cds-chart-categorical-2)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></rect>
+<text x="288.2" y="154" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">shard</text>
+<rect x="324.4" y="138" width="55.6" height="24" fill="var(--cds-chart-categorical-3)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-3)" stroke-width="1"></rect>
+<text x="352.2" y="154" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">seq</text>
+<text x="388.0" y="154" font-size="10.5" fill="var(--cds-text-secondary)">41+13+10</text>
+<text x="24" y="183" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">UUIDv4: 128 bits, random</text>
+<rect x="24.0" y="190" width="267.0" height="24" fill="var(--cds-chart-categorical-5)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="157.5" y="206" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">random</text>
+<rect x="291.0" y="190" width="22.2" height="24" fill="var(--cds-chart-axis)" fill-opacity="0.35" stroke="var(--cds-chart-axis)" stroke-width="1"></rect>
+<text x="302.1" y="206" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">ver</text>
+<rect x="313.2" y="190" width="66.8" height="24" fill="var(--cds-chart-categorical-5)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="346.6" y="206" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">random</text>
+<rect x="380.0" y="190" width="11.1" height="24" fill="var(--cds-chart-axis)" fill-opacity="0.35" stroke="var(--cds-chart-axis)" stroke-width="1"></rect>
+<rect x="391.1" y="190" width="344.9" height="24" fill="var(--cds-chart-categorical-5)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="563.6" y="206" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">random</text>
+<text x="24" y="235" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">UUIDv7 (RFC 9562, 2024): 128 bits</text>
+<rect x="24.0" y="242" width="267.0" height="24" fill="var(--cds-chart-categorical-1)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-1)" stroke-width="1"></rect>
+<text x="157.5" y="258" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">Unix ms timestamp</text>
+<rect x="291.0" y="242" width="22.2" height="24" fill="var(--cds-chart-axis)" fill-opacity="0.35" stroke="var(--cds-chart-axis)" stroke-width="1"></rect>
+<text x="302.1" y="258" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">ver</text>
+<rect x="313.2" y="242" width="66.8" height="24" fill="var(--cds-chart-categorical-5)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="346.6" y="258" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">rand / sub-ms</text>
+<rect x="380.0" y="242" width="11.1" height="24" fill="var(--cds-chart-axis)" fill-opacity="0.35" stroke="var(--cds-chart-axis)" stroke-width="1"></rect>
+<rect x="391.1" y="242" width="344.9" height="24" fill="var(--cds-chart-categorical-5)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="563.6" y="258" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">random</text>
+<text x="24" y="287" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">ULID: 128 bits, 26-char base32 string</text>
+<rect x="24.0" y="294" width="267.0" height="24" fill="var(--cds-chart-categorical-1)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-1)" stroke-width="1"></rect>
+<text x="157.5" y="310" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">Unix ms timestamp</text>
+<rect x="291.0" y="294" width="445.0" height="24" fill="var(--cds-chart-categorical-5)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="513.5" y="310" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">random</text>
+<text x="24" y="346" font-size="11.5" fill="var(--cds-text-secondary)">Grey cells are fixed bits (sign, version, variant). Time-first keys append at the right edge of a B-tree index;</text>
+<text x="24" y="364" font-size="11.5" fill="var(--cds-text-secondary)">random keys land on a random leaf page, so every insert can touch a page that is not in cache.</text>
+</svg></figure>
+<h3 id="twitters-snowflake-2010">Twitter’s Snowflake (2010)</h3>
+<p>Twitter announced <strong>Snowflake</strong> in June 2010 when it
+moved off MySQL auto-increment for tweets. A Snowflake ID is a 64-bit
+integer:</p>
+<ul>
+<li><strong>1 bit</strong> unused (keeps the number positive in signed
+64-bit types),</li>
+<li><strong>41 bits</strong> of milliseconds since a custom epoch
+(Twitter’s is 1288834974657, in November 2010), enough for about 69
+years,</li>
+<li><strong>10 bits</strong> of machine (worker) ID, so up to 1,024
+generators,</li>
+<li><strong>12 bits</strong> of sequence, so 4,096 IDs per millisecond
+per worker, about 4 million per second each.</li>
+</ul>
+<p>A generator increments the sequence within a millisecond, resets it
+when the millisecond changes, and if it runs out of sequence numbers
+within one millisecond, waits for the next. IDs are k-sorted: roughly
+ordered by time across machines, strictly ordered within one
+machine.</p>
+<p>Snowflake’s design brings two operational problems that any similar
+scheme inherits:</p>
+<ul>
+<li><strong>Assigning worker IDs.</strong> Two generators with the same
+worker ID will produce duplicates. The original Snowflake coordinated
+this with ZooKeeper. Alternatives are static configuration, deriving IDs
+from a lease in a coordination service (see the distributed locks
+reading), or from something unique per process like a pod ordinal.
+Whatever you choose, duplicates are silent, so this deserves real
+care.</li>
+<li><strong>Clocks going backwards.</strong> If NTP steps the clock
+back, a generator could reissue timestamps it already used.
+Implementations either refuse to generate IDs until the clock catches
+up, or keep using the last timestamp and borrow from the sequence.
+Monitor for it.</li>
+</ul>
+<p>Snowflake-style IDs are now everywhere. <strong>Discord</strong> uses
+them with an epoch of 1 January 2015. <strong>Mastodon</strong> uses a
+variant with a 48-bit millisecond timestamp and 16 bits of sequence
+data. Many open-source libraries (Sonyflake and others) tune the bit
+split for different trade-offs between lifetime, generator count and
+throughput.</p>
+<h3 id="instagram-snowflake-inside-postgres-2012">Instagram: Snowflake
+inside Postgres (2012)</h3>
+<p>Instagram’s 2012 post “Sharding &amp; IDs at Instagram” is a nice
+example of fitting the idea to existing infrastructure. Their
+requirements were IDs sortable by time, ideally 64 bits, and as few new
+moving parts as possible. They rejected UUIDs (128 bits, unsorted),
+Snowflake itself (it needed ZooKeeper and new servers), and Flickr-style
+ticket servers (a write bottleneck and single point of failure, and
+odd/even servers break time ordering).</p>
+<p>Their layout:</p>
+<ul>
+<li><strong>41 bits</strong> of milliseconds since a custom epoch,</li>
+<li><strong>13 bits</strong> of <strong>logical shard ID</strong>,</li>
+<li><strong>10 bits</strong> from a per-table sequence modulo 1,024, so
+1,024 IDs per shard per millisecond.</li>
+</ul>
+<p>Each of several thousand logical shards is a Postgres
+<strong>schema</strong>, with logical shards mapped to fewer physical
+servers. A PL/pgSQL function <code>next_id()</code> in each schema
+combines the current time, the shard ID and the sequence with shifts and
+ORs, and each table’s <code>id</code> column defaults to it. The
+application gets the ID back with <code>INSERT ... RETURNING</code>. A
+nice side effect: the shard ID is <strong>inside the ID</strong>, so
+given any ID, you know which shard holds it without a lookup table.</p>
+<h2 id="uuidv7-and-the-other-128-bit-formats">7. UUIDv7 and the other
+128-bit formats</h2>
+<p>Snowflake-style 64-bit IDs need worker-ID management. Random UUIDs
+don’t but have poor locality. <strong>UUIDv7</strong> combines the good
+parts and is now a standard.</p>
+<h3 id="uuidv7-under-rfc-9562">UUIDv7 under RFC 9562</h3>
+<p>A UUIDv7 is laid out as:</p>
+<ul>
+<li><strong>48 bits</strong> of Unix time in milliseconds,</li>
+<li><strong>4 bits</strong> of version (7),</li>
+<li><strong>12 bits</strong> <code>rand_a</code>,</li>
+<li><strong>2 bits</strong> of variant,</li>
+<li><strong>62 bits</strong> <code>rand_b</code>.</li>
+</ul>
+<p>Because the timestamp comes first, UUIDv7s sort by creation time and
+insert at the right edge of a B-tree like a sequence, but with 74 random
+bits after the timestamp, separate generators need no coordination and
+no worker IDs. RFC 9562 explicitly says implementations should prefer v7
+over v1 and v6 where possible.</p>
+<p>Within a single millisecond, random bits alone don’t guarantee order.
+The RFC describes optional methods for <strong>monotonicity</strong>
+within a generator: a dedicated counter right after the timestamp,
+“monotonic random” (increment the random part by a random amount each
+time), or using up to 12 bits of <code>rand_a</code> for
+<strong>sub-millisecond</strong> clock precision.</p>
+<p><strong>Postgres 18</strong> (released September 2025) added a
+built-in <code>uuidv7()</code> function, with an optional interval
+argument to shift the timestamp, <code>uuidv4()</code> as an alias for
+<code>gen_random_uuid()</code>, and
+<code>uuid_extract_timestamp()</code> support for v7. Its implementation
+puts a 12-bit sub-millisecond fraction after the millisecond timestamp,
+which keeps values monotonic within one database session. Most languages
+now have UUIDv7 libraries too, so you can generate IDs in the
+application before inserting.</p>
+<h3 id="ulid-ksuid-and-objectid">ULID, KSUID and ObjectId</h3>
+<p>Before UUIDv7 was standardised, several formats filled the same
+niche:</p>
+<ul>
+<li><strong>ULID</strong>: 48-bit millisecond timestamp plus 80 random
+bits, written as a 26-character Crockford base32 string that sorts
+lexicographically in time order. Functionally very close to UUIDv7, and
+it fits in a <code>uuid</code> column.</li>
+<li><strong>KSUID</strong> (from Segment): a 32-bit seconds timestamp
+with a custom epoch plus 128 random bits, 20 bytes, written as 27 base62
+characters.</li>
+<li><strong>MongoDB ObjectId</strong>: 12 bytes made of a 4-byte seconds
+timestamp, a 5-byte per-process random value and a 3-byte counter. It’s
+why MongoDB <code>_id</code>s are roughly time-ordered.</li>
+</ul>
+<p>For new systems that want 128-bit IDs, UUIDv7 is now the default
+choice because databases, drivers and tooling understand the
+<code>uuid</code> type natively.</p>
+<h2 id="when-time-ordered-keys-become-a-problem">8. When time-ordered
+keys become a problem</h2>
+<p>Time-ordered keys are great for a single-node B-tree. They’re a
+problem in systems that <strong>partition data by key range</strong>,
+because all new writes go to the partition that holds the highest keys.
+That one partition becomes a write hot spot while the others sit
+idle.</p>
+<ul>
+<li><strong>Spanner</strong> and other range-partitioned distributed SQL
+databases warn against monotonically increasing primary keys for exactly
+this reason, and recommend UUIDv4, hashed prefixes or bit-reversed
+sequences.</li>
+<li><strong>DynamoDB</strong> and similar hash-partitioned stores avoid
+the problem for the partition key (it’s hashed), but a time-ordered
+<strong>sort key</strong> within one partition key concentrates writes
+in that partition. The DynamoDB reading covers partition design.</li>
+<li><strong>HBase/Bigtable-style</strong> stores have the same issue
+with row keys, and their docs suggest salting or field reordering.</li>
+</ul>
+<p>So the right choice depends on the storage engine: time-ordered for
+single-node B-trees (Postgres, MySQL) and for append-heavy logs; random
+or hashed for range-partitioned distributed stores. If you’ll move from
+one to the other later, a common compromise is a hash-based shard prefix
+(as Instagram effectively did with its shard bits) or a separate shard
+key.</p>
+<h2 id="ids-as-part-of-your-api-and-security-surface">9. IDs as part of
+your API and security surface</h2>
+<h3 id="what-ids-reveal">What IDs reveal</h3>
+<ul>
+<li><strong>Volume and growth</strong>: sequential IDs reveal how many
+records exist and how fast they’re created.</li>
+<li><strong>Creation time</strong>: Snowflake IDs, UUIDv7, ULIDs and
+ObjectIds all embed a timestamp. Anyone can extract when a record was
+created. Usually harmless, sometimes not (account creation times, the
+moment a document was uploaded).</li>
+<li><strong>Infrastructure</strong>: worker or shard bits reveal how
+many generators or shards you run.</li>
+</ul>
+<h3 id="guessability">Guessability</h3>
+<p>Sequential IDs are trivially enumerable. Time-ordered IDs are partly
+guessable (the timestamp narrows the space a lot), though 74 random bits
+in UUIDv7 still make blind guessing impractical. Random UUIDv4 is the
+least guessable. But <strong>no ID scheme replaces
+authorization</strong>: every request for <code>/orders/{id}</code> must
+check that the caller may see that order. Treat unguessable IDs as
+defence in depth, not access control. When an ID really does grant
+access by itself (a password-reset link, an unlisted share link), use a
+dedicated random token with at least 128 bits of entropy, store a hash
+of it, and expire it. RFC 9562 says the same: if a UUID is used in any
+security operation, use v4, and never treat UUIDs as capabilities.</p>
+<h3 id="internal-and-external-ids">Internal and external IDs</h3>
+<p>A common pattern is two identifiers per entity:</p>
+<ul>
+<li>An <strong>internal key</strong> optimised for the database:
+<code>bigint</code> identity or UUIDv7, used for joins and foreign
+keys.</li>
+<li>A <strong>public ID</strong> optimised for the outside world:
+opaque, stable, URL-safe, possibly random, and never reused.</li>
+</ul>
+<p>That lets you change internal storage (sharding, renumbering,
+migrating) without breaking customers, and keeps volume information
+private. The cost is an extra unique index and a lookup at the API
+boundary.</p>
+<h3 id="representation">Representation</h3>
+<ul>
+<li><strong>JavaScript numbers</strong> are IEEE doubles and only
+represent integers exactly up to 2^53. A 64-bit Snowflake ID parsed as a
+JSON number in a browser gets silently rounded. Twitter’s API famously
+added string versions of IDs (<code>id_str</code>) for this reason. If
+your IDs are 64-bit integers, send them as <strong>strings</strong> in
+JSON.</li>
+<li><strong>Encodings</strong>: hex UUIDs are long. Base32 (Crockford’s
+alphabet avoids confusable characters like I, L, O and U) and base62
+produce shorter strings. Be careful with case-sensitive encodings in
+systems that lowercase things (DNS names, some file systems, humans
+reading IDs aloud).</li>
+<li><strong>Prefixed IDs</strong>: Stripe’s API uses IDs like
+<code>cus_...</code>, <code>ch_...</code> and <code>pi_...</code>, where
+the prefix names the resource type. It makes logs and support tickets
+self-describing and catches bugs where the wrong kind of ID is passed.
+The open-source <strong>TypeID</strong> format formalises this as a type
+prefix plus a base32-encoded UUIDv7. A good API design detail that costs
+almost nothing.</li>
+</ul>
+<h2 id="choosing">10. Choosing</h2>
+<p>A practical decision guide:</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Situation</th>
+<th>Good default</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Single database, internal keys only</td>
+<td><code>bigint</code> identity</td>
+</tr>
+<tr class="even">
+<td>Need IDs before insert, multiple writers, or merging data</td>
+<td>UUIDv7</td>
+</tr>
+<tr class="odd">
+<td>Must fit in 64 bits at very high rates across many generators</td>
+<td>Snowflake-style, with careful worker-ID assignment</td>
+</tr>
+<tr class="even">
+<td>Range-partitioned distributed database (Spanner-style)</td>
+<td>UUIDv4 or hashed/bit-reversed keys, not time-first</td>
+</tr>
+<tr class="odd">
+<td>Public API identifiers</td>
+<td>Opaque public ID (random or UUIDv7), type-prefixed, sent as
+strings</td>
+</tr>
+<tr class="even">
+<td>Secret links, reset tokens, API keys</td>
+<td>Dedicated 128+ bit random tokens, hashed at rest, never a database
+ID</td>
+</tr>
+</tbody>
+</table>
+<p>And a few rules that apply everywhere:</p>
+<ul>
+<li>Use <strong><code>bigint</code></strong>, never 32-bit integers, for
+anything that could grow.</li>
+<li>Store UUIDs in a native <strong>16-byte type</strong>, not as
+strings.</li>
+<li>Don’t let code depend on IDs being <strong>gap-free</strong> or on
+ID order equalling <strong>commit order</strong>.</li>
+<li>Decide early whether IDs are <strong>public</strong>. Changing an
+exposed ID scheme later means supporting two forms forever.</li>
+<li>Make the ID <strong>opaque</strong> in your API contract (documented
+as “a string”), so you keep the freedom to change the internals.</li>
+</ul>
+<p>Migrating ID schemes on a live system is painful: every foreign key,
+index, cache key, log pipeline and external integration that stored the
+old ID is affected. It’s one of the few early decisions where spending
+an extra hour pays off for years.</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>An ID scheme trades off uniqueness scope, coordination, size,
+ordering, index locality, opacity and representation. Internal keys and
+public IDs can make different trade-offs.</li>
+<li>Auto-increment <code>bigint</code> is small, ordered and ideal for
+one database, but needs a single authority, can’t be generated before
+the insert, and leaks volume and invites enumeration.</li>
+<li>Coordinated schemes such as Flickr’s odd/even ticket servers or
+block allocation scale the counter at the cost of a central dependency
+and only approximate ordering.</li>
+<li>UUIDv4 needs no coordination and is effectively collision-free with
+a good random source, but random keys scatter B-tree inserts, which
+hurts badly once indexes exceed memory.</li>
+<li>Timestamp-first IDs fix locality: Snowflake (41-bit ms, 10-bit
+worker, 12-bit sequence), Instagram’s in-Postgres variant with shard
+bits, and now UUIDv7 (RFC 9562, May 2024; <code>uuidv7()</code> built
+into Postgres 18). Snowflake-style schemes need careful worker-ID
+assignment and handling of clocks going backwards.</li>
+<li>Time-ordered keys create hot spots in range-partitioned stores like
+Spanner; use random or hashed keys there.</li>
+<li>IDs reveal volume, creation time and infrastructure. Authorization,
+not unguessability, protects resources; use dedicated random tokens for
+capability links. Send 64-bit IDs as strings in JSON, and consider
+type-prefixed public IDs.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>List the ID schemes in a system you work on. Which are exposed to
+customers or partners, and what could someone learn from them?</li>
+<li>A table keyed by UUIDv4 has grown to 3x your database’s RAM and
+insert latency is climbing. How would you confirm the ID scheme is the
+cause, and how would you migrate to UUIDv7 without breaking foreign keys
+or external references?</li>
+<li>You’re generating Snowflake-style IDs from Kubernetes pods that come
+and go. How would you assign worker IDs so that two live pods never
+share one, and what happens during a network partition?</li>
+<li>Your company is moving from Postgres to a range-partitioned
+distributed SQL database. Your tables use time-ordered IDs. What
+changes, and what would you do about it?</li>
+<li>Would you put a type prefix on internal database keys as well as
+public API IDs? What would you gain and what would it cost?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>RFC 9562, “Universally Unique IDentifiers (UUIDs)”, IETF, May 2024
+(UUIDv7 layout, monotonicity methods, UUIDv8, security considerations).
+https://www.rfc-editor.org/rfc/rfc9562.html</li>
+<li>Flickr Code, “Ticket Servers: Distributed Unique Primary Keys on the
+Cheap”, 8 February 2010.
+https://code.flickr.net/2010/02/08/ticket-servers-distributed-unique-primary-keys-on-the-cheap/</li>
+<li>Instagram Engineering, “Sharding &amp; IDs at Instagram”, 2012.
+https://instagram-engineering.com/1cf5a71e5a5c</li>
+<li>Twitter Engineering, “Announcing Snowflake”, June 2010; Wikipedia,
+“Snowflake ID” (layout, epochs, Discord and Mastodon variants).
+https://en.wikipedia.org/wiki/Snowflake_ID</li>
+<li>Nile, “UUIDv7 Comes to PostgreSQL 18”, May 2025, and PostgreSQL 18
+release announcement, September 2025.
+https://www.thenile.dev/blog/uuidv7</li>
+<li>ULID specification (github.com/ulid/spec); Segment, “A Brief History
+of the UUID” and KSUID repository; MongoDB ObjectId documentation.</li>
+<li>Google Cloud Spanner documentation, schema design best practices
+(avoiding hot spots with monotonically increasing keys).</li>
+<li>Stripe API reference (prefixed object IDs); Jetify TypeID
+specification.</li>
+<li>Markus Winand, <em>Use The Index, Luke</em>; PostgreSQL
+documentation on WAL full-page writes; MySQL InnoDB clustered index
+documentation.</li>
+</ul>
+<p><em>Verification note: the RFC 9562 details, Flickr’s ticket-server
+design, Instagram’s ID layout and rationale, Snowflake’s layout and the
+Discord and Mastodon variants, and Postgres 18’s uuidv7() behaviour were
+checked against the linked sources today. The birthday-bound figures are
+calculated. ULID, KSUID and ObjectId layouts, Twitter’s id_str,
+Spanner’s hot-spot guidance, Stripe and TypeID prefixes, and the B-tree
+and WAL effects of random keys are from memory and standard
+documentation.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/distributed-systems.html">Distributed Systems</a><a class="chip" href="/topics/databases.html">Databases</a><a class="chip" href="/topics/apis.html">APIs</a></div>
+          <div class="daynav"><a href="/reading/sqlite-in-production.html"><div class="kicker">← Older · Dec 13</div><div class="t">SQLite in production: one file, one writer, and how far that goes</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>

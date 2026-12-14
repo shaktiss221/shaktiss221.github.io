@@ -1,0 +1,48 @@
+<svg viewBox="0 0 760 372" role="img" aria-label="Bit layouts of common ID schemes drawn to scale: Snowflake and Instagram IDs are 64 bits with a timestamp then node and sequence fields; UUIDv4 is 128 random bits apart from version and variant; UUIDv7 and ULID start with a 48-bit millisecond timestamp followed by random bits" font-size="13">
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">ID layouts drawn to scale: what goes in the bits</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Timestamp first makes IDs sortable by creation time; the rest keeps two generators from colliding.</text>
+<text x="24" y="79" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Snowflake (Twitter, 2010): 64 bits</text>
+<rect x="24.0" y="86" width="5.6" height="24" fill="var(--cds-chart-axis)" fill-opacity="0.35" stroke="var(--cds-chart-axis)" stroke-width="1"></rect>
+<rect x="29.6" y="86" width="228.1" height="24" fill="var(--cds-chart-categorical-1)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-1)" stroke-width="1"></rect>
+<text x="143.6" y="102" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">ms timestamp</text>
+<rect x="257.6" y="86" width="55.6" height="24" fill="var(--cds-chart-categorical-2)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></rect>
+<text x="285.4" y="102" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">machine</text>
+<rect x="313.2" y="86" width="66.8" height="24" fill="var(--cds-chart-categorical-3)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-3)" stroke-width="1"></rect>
+<text x="346.6" y="102" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">sequence</text>
+<text x="388.0" y="102" font-size="10.5" fill="var(--cds-text-secondary)">1+41+10+12</text>
+<text x="24" y="131" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Instagram (2012): 64 bits, made in Postgres</text>
+<rect x="24.0" y="138" width="228.1" height="24" fill="var(--cds-chart-categorical-1)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-1)" stroke-width="1"></rect>
+<text x="138.0" y="154" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">ms timestamp</text>
+<rect x="252.1" y="138" width="72.3" height="24" fill="var(--cds-chart-categorical-2)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></rect>
+<text x="288.2" y="154" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">shard</text>
+<rect x="324.4" y="138" width="55.6" height="24" fill="var(--cds-chart-categorical-3)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-3)" stroke-width="1"></rect>
+<text x="352.2" y="154" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">seq</text>
+<text x="388.0" y="154" font-size="10.5" fill="var(--cds-text-secondary)">41+13+10</text>
+<text x="24" y="183" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">UUIDv4: 128 bits, random</text>
+<rect x="24.0" y="190" width="267.0" height="24" fill="var(--cds-chart-categorical-5)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="157.5" y="206" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">random</text>
+<rect x="291.0" y="190" width="22.2" height="24" fill="var(--cds-chart-axis)" fill-opacity="0.35" stroke="var(--cds-chart-axis)" stroke-width="1"></rect>
+<text x="302.1" y="206" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">ver</text>
+<rect x="313.2" y="190" width="66.8" height="24" fill="var(--cds-chart-categorical-5)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="346.6" y="206" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">random</text>
+<rect x="380.0" y="190" width="11.1" height="24" fill="var(--cds-chart-axis)" fill-opacity="0.35" stroke="var(--cds-chart-axis)" stroke-width="1"></rect>
+<rect x="391.1" y="190" width="344.9" height="24" fill="var(--cds-chart-categorical-5)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="563.6" y="206" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">random</text>
+<text x="24" y="235" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">UUIDv7 (RFC 9562, 2024): 128 bits</text>
+<rect x="24.0" y="242" width="267.0" height="24" fill="var(--cds-chart-categorical-1)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-1)" stroke-width="1"></rect>
+<text x="157.5" y="258" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">Unix ms timestamp</text>
+<rect x="291.0" y="242" width="22.2" height="24" fill="var(--cds-chart-axis)" fill-opacity="0.35" stroke="var(--cds-chart-axis)" stroke-width="1"></rect>
+<text x="302.1" y="258" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">ver</text>
+<rect x="313.2" y="242" width="66.8" height="24" fill="var(--cds-chart-categorical-5)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="346.6" y="258" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">rand / sub-ms</text>
+<rect x="380.0" y="242" width="11.1" height="24" fill="var(--cds-chart-axis)" fill-opacity="0.35" stroke="var(--cds-chart-axis)" stroke-width="1"></rect>
+<rect x="391.1" y="242" width="344.9" height="24" fill="var(--cds-chart-categorical-5)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="563.6" y="258" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">random</text>
+<text x="24" y="287" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">ULID: 128 bits, 26-char base32 string</text>
+<rect x="24.0" y="294" width="267.0" height="24" fill="var(--cds-chart-categorical-1)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-1)" stroke-width="1"></rect>
+<text x="157.5" y="310" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">Unix ms timestamp</text>
+<rect x="291.0" y="294" width="445.0" height="24" fill="var(--cds-chart-categorical-5)" fill-opacity="0.18" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="513.5" y="310" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">random</text>
+<text x="24" y="346" font-size="11.5" fill="var(--cds-text-secondary)">Grey cells are fixed bits (sign, version, variant). Time-first keys append at the right edge of a B-tree index;</text>
+<text x="24" y="364" font-size="11.5" fill="var(--cds-text-secondary)">random keys land on a random leaf page, so every insert can touch a page that is not in cache.</text>
+</svg>
