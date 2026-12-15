@@ -1,0 +1,45 @@
+<svg viewBox="0 0 760 362" role="img" aria-label="OpenAI's PostgreSQL setup: ChatGPT services read through a cache with per-key leases and PgBouncer pools to about fifty read replicas, send writes to a single primary with a hot standby, and put new write-heavy workloads in sharded stores; cascading replication is the next step" font-size="13"><defs><marker id="op1215" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">One Postgres primary behind ChatGPT, and everything that protects it</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Reads fan out to replicas; writes are kept small, slow to grow, and moved elsewhere when they can be sharded.</text>
+<rect x="24" y="72" width="160" height="228" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect>
+<text x="104" y="98" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">ChatGPT services</text>
+<text x="104" y="122" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">rate limits at every layer</text>
+<text x="104" y="140" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">query timeouts</text>
+<text x="104" y="158" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">blockable query digests</text>
+<text x="104" y="176" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">priority tiers isolated</text>
+<line x1="186" y1="97" x2="228" y2="97" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<line x1="186" y1="270" x2="228" y2="270" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<rect x="232" y="72" width="160" height="50" rx="8" fill="var(--cds-chart-categorical-4)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-4)" stroke-width="1.25"></rect>
+<text x="312" y="93" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">Cache</text>
+<text x="312" y="111" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">one lease per missed key</text>
+<line x1="312" y1="124" x2="312" y2="138" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<rect x="232" y="142" width="160" height="50" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="312" y="163" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">PgBouncer pools</text>
+<text x="312" y="181" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">per replica, same region</text>
+<rect x="232" y="244" width="160" height="56" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="312" y="266" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">Sharded stores</text>
+<text x="312" y="285" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">e.g. Cosmos DB; new tables</text>
+<line x1="394" y1="157" x2="436" y2="106" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<text x="426" y="142" font-size="10" fill="var(--cds-text-secondary)">reads</text>
+<line x1="394" y1="180" x2="436" y2="190" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<text x="414" y="200" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">writes</text>
+<rect x="452" y="64" width="160" height="50" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></rect>
+<rect x="446" y="68" width="160" height="50" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></rect>
+<rect x="440" y="72" width="160" height="50" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect>
+<text x="520" y="93" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">~50 read replicas</text>
+<text x="520" y="111" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">several per region</text>
+<rect x="440" y="166" width="160" height="54" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.22" stroke="var(--cds-chart-categorical-2)" stroke-width="1.6"></rect>
+<text x="520" y="188" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">Single primary</text>
+<text x="520" y="207" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">every write, unsharded</text>
+<line x1="520" y1="164" x2="520" y2="126" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<text x="532" y="148" font-size="10" fill="var(--cds-text-secondary)">WAL to each</text>
+<line x1="602" y1="193" x2="640" y2="193" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<rect x="644" y="166" width="92" height="54" rx="8" fill="none" stroke="var(--cds-chart-categorical-2)" stroke-width="1.1"></rect>
+<text x="690" y="188" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Hot standby</text>
+<text x="690" y="206" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">for failover</text>
+<rect x="440" y="244" width="296" height="56" rx="8" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.1" stroke-dasharray="4 3"></rect>
+<text x="588" y="266" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Next: cascading replication</text>
+<text x="588" y="285" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">relay replicas forward WAL, aiming past 100 replicas</text>
+<text x="24" y="330" font-size="11.5" fill="var(--cds-text-secondary)">Reported in January 2026: about 800 million users, millions of queries per second, low double-digit millisecond</text>
+<text x="24" y="348" font-size="11.5" fill="var(--cds-text-secondary)">p99 client latency, five nines of availability, and one SEV-0 in twelve months (the ImageGen launch).</text>
+</svg>

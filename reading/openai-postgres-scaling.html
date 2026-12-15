@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Case study: one Postgres primary behind ChatGPT · The Daily Commit</title>
+  <meta name="description" content="How OpenAI runs PostgreSQL for about 800 million ChatGPT users with a single unsharded primary and nearly 50 read replicas, based on its January 2026 engineering post. Covers why one primary can go so far for read-heavy workloads, where it hurts (write spikes, MVCC bloat, WAL fan-out, connection limits, expensive ORM queries, cache-miss and retry storms), the mitigations (moving shardable writes to sharded stores, PgBouncer, cache leases, layered rate limits and blockable query digests, priority tiers, five-second schema change timeouts, rate-limited backfills), the ImageGen launch SEV-0, cascading replication, and what to copy for your own systems.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Case study: one Postgres primary behind ChatGPT</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>14 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#the-setup">The setup</a><a href="#why-one-primary-can-go-so-far">Why one primary can go so
+far</a><a href="#where-a-single-primary-hurts">Where a single primary
+hurts</a><a href="#keeping-writes-small">Keeping writes small</a><a href="#reads-replicas-routing-and-query-hygiene">Reads: replicas,
+routing and query hygiene</a><a href="#connections-pgbouncer">Connections: PgBouncer</a><a href="#cache-miss-storms-and-leases">Cache-miss storms and
+leases</a><a href="#rate-limiting-and-blockable-queries">Rate limiting and
+blockable queries</a><a href="#workload-isolation">Workload isolation</a><a href="#schema-changes-under-a-strict-budget">Schema changes under a
+strict budget</a><a href="#the-one-sev-0-the-imagegen-launch">The one SEV-0: the
+ImageGen launch</a><a href="#whats-next-more-replicas-not-shards">What’s next: more
+replicas, not shards</a><a href="#what-to-copy">What to copy</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 14 min left</div>
+      </nav>
+      <article class="article" data-slug="openai-postgres-scaling" data-minutes="14">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/case-study.html">Case Study</a> · December 15, 2026 · 14 min</div>
+        <h1>Case study: one Postgres primary behind ChatGPT</h1>
+        <p class="dek">How OpenAI runs PostgreSQL for about 800 million ChatGPT users with a single unsharded primary and nearly 50 read replicas, based on its January 2026 engineering post. Covers why one primary can go so far for read-heavy workloads, where it hurts (write spikes, MVCC bloat, WAL fan-out, connection limits, expensive ORM queries, cache-miss and retry storms), the mitigations (moving shardable writes to sharded stores, PgBouncer, cache leases, layered rate limits and blockable query digests, priority tiers, five-second schema change timeouts, rate-limited backfills), the ImageGen launch SEV-0, cascading replication, and what to copy for your own systems.</p>
+<p>The usual story about scaling a relational database ends with
+sharding: the single primary runs out of headroom, the team splits data
+across many databases, and a routing layer appears (the Figma reading
+from November is a good example). OpenAI’s January 2026 engineering
+post, “Scaling PostgreSQL to power 800 million ChatGPT users”, tells a
+different story. Its core PostgreSQL deployment still has <strong>one
+primary</strong> taking every write, with <strong>nearly 50 read
+replicas</strong> spread across regions, serving millions of queries per
+second at low double-digit millisecond p99 latency and five nines of
+availability. Load grew more than tenfold in a year. They didn’t get
+there by finding a magic setting. They got there through a long list of
+disciplined, mostly unglamorous decisions about what is allowed to touch
+the primary, how fast load may grow, and what happens when something
+upstream fails. That list is the interesting part, because nearly all of
+it applies to systems far smaller than ChatGPT.</p>
+<h2 id="the-setup">1. The setup</h2>
+<p>From the post, the architecture is:</p>
+<ul>
+<li>A single <strong>Azure Database for PostgreSQL flexible
+server</strong> primary, unsharded, handling all writes. It runs in
+high-availability mode with a <strong>hot standby</strong> ready for
+failover.</li>
+<li><strong>Nearly 50 read replicas</strong> across multiple regions,
+with several per region so that losing one replica doesn’t cause a
+regional outage.</li>
+<li><strong>PgBouncer</strong> connection poolers, deployed as
+Kubernetes pods per replica, with poolers, clients and replicas
+co-located in the same region.</li>
+<li>Caching in front of the database, and newer, write-heavy workloads
+in <strong>sharded systems such as Azure Cosmos DB</strong> rather than
+in PostgreSQL.</li>
+</ul>
+<figure class="diagram"><svg viewBox="0 0 760 362" role="img" aria-label="OpenAI's PostgreSQL setup: ChatGPT services read through a cache with per-key leases and PgBouncer pools to about fifty read replicas, send writes to a single primary with a hot standby, and put new write-heavy workloads in sharded stores; cascading replication is the next step" font-size="13"><defs><marker id="op1215" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">One Postgres primary behind ChatGPT, and everything that protects it</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Reads fan out to replicas; writes are kept small, slow to grow, and moved elsewhere when they can be sharded.</text>
+<rect x="24" y="72" width="160" height="228" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1.25"></rect>
+<text x="104" y="98" text-anchor="middle" font-weight="600" font-size="12.5" fill="var(--cds-text-primary)">ChatGPT services</text>
+<text x="104" y="122" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">rate limits at every layer</text>
+<text x="104" y="140" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">query timeouts</text>
+<text x="104" y="158" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">blockable query digests</text>
+<text x="104" y="176" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">priority tiers isolated</text>
+<line x1="186" y1="97" x2="228" y2="97" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<line x1="186" y1="270" x2="228" y2="270" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<rect x="232" y="72" width="160" height="50" rx="8" fill="var(--cds-chart-categorical-4)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-4)" stroke-width="1.25"></rect>
+<text x="312" y="93" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">Cache</text>
+<text x="312" y="111" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">one lease per missed key</text>
+<line x1="312" y1="124" x2="312" y2="138" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<rect x="232" y="142" width="160" height="50" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-3)" stroke-width="1.25"></rect>
+<text x="312" y="163" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">PgBouncer pools</text>
+<text x="312" y="181" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">per replica, same region</text>
+<rect x="232" y="244" width="160" height="56" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.25"></rect>
+<text x="312" y="266" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">Sharded stores</text>
+<text x="312" y="285" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">e.g. Cosmos DB; new tables</text>
+<line x1="394" y1="157" x2="436" y2="106" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<text x="426" y="142" font-size="10" fill="var(--cds-text-secondary)">reads</text>
+<line x1="394" y1="180" x2="436" y2="190" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<text x="414" y="200" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">writes</text>
+<rect x="452" y="64" width="160" height="50" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></rect>
+<rect x="446" y="68" width="160" height="50" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></rect>
+<rect x="440" y="72" width="160" height="50" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-2)" stroke-width="1.25"></rect>
+<text x="520" y="93" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">~50 read replicas</text>
+<text x="520" y="111" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">several per region</text>
+<rect x="440" y="166" width="160" height="54" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.22" stroke="var(--cds-chart-categorical-2)" stroke-width="1.6"></rect>
+<text x="520" y="188" text-anchor="middle" font-weight="600" font-size="12" fill="var(--cds-text-primary)">Single primary</text>
+<text x="520" y="207" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">every write, unsharded</text>
+<line x1="520" y1="164" x2="520" y2="126" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<text x="532" y="148" font-size="10" fill="var(--cds-text-secondary)">WAL to each</text>
+<line x1="602" y1="193" x2="640" y2="193" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-end="url(#op1215)"></line>
+<rect x="644" y="166" width="92" height="54" rx="8" fill="none" stroke="var(--cds-chart-categorical-2)" stroke-width="1.1"></rect>
+<text x="690" y="188" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Hot standby</text>
+<text x="690" y="206" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">for failover</text>
+<rect x="440" y="244" width="296" height="56" rx="8" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.1" stroke-dasharray="4 3"></rect>
+<text x="588" y="266" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Next: cascading replication</text>
+<text x="588" y="285" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">relay replicas forward WAL, aiming past 100 replicas</text>
+<text x="24" y="330" font-size="11.5" fill="var(--cds-text-secondary)">Reported in January 2026: about 800 million users, millions of queries per second, low double-digit millisecond</text>
+<text x="24" y="348" font-size="11.5" fill="var(--cds-text-secondary)">p99 client latency, five nines of availability, and one SEV-0 in twelve months (the ImageGen launch).</text>
+</svg></figure>
+<p>The reported outcomes: low double-digit millisecond p99 client-side
+latency, five-nines availability, near-zero replication lag across the
+replicas, and only <strong>one SEV-0</strong> (the most severe incident
+level) involving PostgreSQL in the previous twelve months.</p>
+<h2 id="why-one-primary-can-go-so-far">2. Why one primary can go so
+far</h2>
+<p>It’s worth being clear about why this works at all, because it isn’t
+a general claim that sharding is never needed.</p>
+<p><strong>The workload is read-heavy.</strong> Most requests read user,
+conversation and configuration data far more often than they change it.
+Reads scale horizontally with replicas; only writes are bound to the
+primary. If your read-to-write ratio is high, a single primary is
+limited by <strong>write</strong> throughput, which is usually much
+lower than total query volume.</p>
+<p><strong>Machines are big.</strong> A modern cloud database instance
+has many cores, a lot of memory and fast storage. A single Postgres
+primary on such hardware can sustain a large write rate, provided each
+write is cheap and nothing pathological happens.</p>
+<p><strong>Sharding has real costs.</strong> Cross-shard queries,
+transactions and schema changes become hard; every query needs a shard
+key; operational tooling multiplies. The post says sharding PostgreSQL
+is <strong>not a near-term priority</strong>. Instead of sharding the
+existing database, OpenAI shards <strong>new</strong> workloads in a
+system built for it and keeps the remaining Postgres workload small
+enough for one primary.</p>
+<p>That last point is the strategic insight: you don’t have to choose
+between “shard everything” and “shard nothing”. You can <strong>stop the
+growth</strong> of the single-primary database and send new write-heavy
+data elsewhere.</p>
+<h2 id="where-a-single-primary-hurts">3. Where a single primary
+hurts</h2>
+<p>The post lists the pressure points plainly. They’re the same ones any
+large Postgres deployment hits.</p>
+<h3 id="write-pressure">Write pressure</h3>
+<p>A single primary can’t scale writes horizontally. Write spikes, from
+a feature launch or from a cache failure that turns into a burst of
+writes, hit it directly. The ImageGen incident (section 9) was exactly
+this.</p>
+<h3 id="mvcc-costs">MVCC costs</h3>
+<p>PostgreSQL implements multi-version concurrency control by writing a
+<strong>new version of a row on every update</strong>, leaving the old
+version for concurrent readers until vacuum removes it. The post calls
+out the consequences: write amplification (a small change rewrites the
+whole row and touches indexes), read amplification (scans step over dead
+versions), <strong>table and index bloat</strong>, and the complexity of
+tuning <strong>autovacuum</strong> so it keeps up. Update-heavy tables
+are the worst case. This is one reason write-heavy workloads were the
+first candidates to move out.</p>
+<h3 id="wal-fan-out">WAL fan-out</h3>
+<p>Every replica streams the write-ahead log (WAL) from the primary.
+With nearly 50 replicas, the primary sends its WAL nearly 50 times,
+which costs network bandwidth and CPU on the primary and can increase
+replica lag as the replica count grows. This sets a practical ceiling on
+how many replicas the primary can feed directly.</p>
+<h3 id="expensive-queries">Expensive queries</h3>
+<p>The post mentions a query that <strong>joined 12 tables</strong> and
+caused past high-severity incidents. Queries generated by ORMs are a
+frequent source of such surprises: innocent-looking application code
+that produces large joins or unbounded scans. On a shared primary, one
+bad query can consume the resources everyone else needs.</p>
+<h3 id="storms">Storms</h3>
+<p>Several failure modes share a shape: something upstream fails and
+turns into a flood of database work.</p>
+<ul>
+<li><strong>Cache-miss storms</strong>: a cache’s hit rate drops
+suddenly and every miss becomes a database read.</li>
+<li><strong>Connection storms</strong>: many clients reconnect at once
+and exhaust the connection limit (5,000 per instance on Azure’s service,
+per the post).</li>
+<li><strong>Retry storms</strong>: clients retry failed requests too
+quickly, amplifying load in a feedback loop.</li>
+</ul>
+<p>And <strong>noisy neighbours</strong>: with many products sharing one
+database, an inefficient query from one product degrades all the
+others.</p>
+<h2 id="keeping-writes-small">4. Keeping writes small</h2>
+<p>The primary’s capacity is the scarcest resource, so most of the
+strategy is about protecting it.</p>
+<p><strong>Move shardable, write-heavy workloads out.</strong> OpenAI
+migrated workloads that shard naturally (for example, data keyed by a
+single user or entity with few cross-entity queries) to sharded systems
+such as Cosmos DB. New tables are no longer added to the PostgreSQL
+deployment, and <strong>new workloads default to sharded
+systems</strong>. That’s an organisational rule as much as a technical
+one: it stops the primary’s write load from growing with every new
+feature.</p>
+<p><strong>Remove unnecessary writes.</strong> They fixed application
+bugs that caused redundant writes, and introduced <strong>lazy
+writes</strong> to smooth spikes, deferring and batching writes that
+don’t need to happen synchronously.</p>
+<p><strong>Rate-limit backfills.</strong> Data backfills (populating a
+new column, migrating data between tables) are strictly rate-limited,
+even if that means a backfill takes <strong>more than a week</strong>.
+The online schema migrations reading makes the same argument: a backfill
+that finishes in an hour by saturating the primary is worse than one
+that finishes in a week without anyone noticing.</p>
+<p>The general lesson: on a single-primary system, <strong>write
+capacity is a budget</strong>, and every team that writes to the
+database is spending from it. Treat new write paths like new
+infrastructure, with review.</p>
+<h2 id="reads-replicas-routing-and-query-hygiene">5. Reads: replicas,
+routing and query hygiene</h2>
+<p>With writes contained, reads scale out across replicas.</p>
+<p><strong>Replica placement.</strong> Replicas run in multiple regions
+close to users and services, with more than one per region so that one
+replica failing doesn’t take a region down. Client, pooler and replica
+are co-located in the same region to keep latency low.</p>
+<p><strong>Routing.</strong> Reads go to replicas wherever possible;
+only reads that must see the latest write go to the primary. That
+requires the application to know which queries can tolerate slight
+staleness. The replication and failover reading covers read-your-writes
+techniques for the cases that can’t.</p>
+<p><strong>Query hygiene.</strong> The post describes avoiding complex
+multi-table joins and, where needed, <strong>moving join logic into the
+application</strong>, where it can be cached, batched or broken up. It
+also mentions timeouts such as
+<code>idle_in_transaction_session_timeout</code>, which kills sessions
+that open a transaction and then sit idle. Such sessions hold locks and
+stop vacuum from cleaning up dead rows, so they slowly harm the whole
+database. Statement timeouts are the companion setting: no query should
+be able to run for minutes on a shared production database by
+accident.</p>
+<p><strong>Watch the ORM.</strong> Since ORM-generated SQL is a common
+source of expensive queries, review what the ORM actually sends for hot
+paths, especially joins, eager loading and pagination. The query
+optimizers and indexing readings cover how to read <code>EXPLAIN</code>
+output for these cases.</p>
+<h2 id="connections-pgbouncer">6. Connections: PgBouncer</h2>
+<p>Each PostgreSQL connection is a separate backend process with its own
+memory, and a managed instance has a hard connection limit, 5,000 in
+this case. Thousands of application pods each holding a pool of
+connections would blow through that.</p>
+<p>OpenAI runs <strong>PgBouncer</strong> in front of each replica, in
+<strong>transaction or statement pooling mode</strong>, so many client
+connections share a small number of server connections; a server
+connection is only held for the duration of a transaction (or a single
+statement). In their benchmarks, average connection time fell from
+<strong>50 ms to 5 ms</strong>, because clients connect to a nearby
+pooler instead of doing a full Postgres connection setup each time.</p>
+<p>The connection pooling reading covers the trade-offs in detail.
+Transaction pooling breaks session-level features (session variables,
+advisory locks held across transactions, <code>LISTEN/NOTIFY</code>, and
+historically prepared statements), so applications have to be written
+with that in mind. In exchange, connection storms hit PgBouncer, which
+is cheap to scale, rather than Postgres.</p>
+<h2 id="cache-miss-storms-and-leases">7. Cache-miss storms and
+leases</h2>
+<p>A cache in front of a database is a load multiplier in reverse: at a
+99% hit rate the database sees 1% of reads; if the hit rate drops to 90%
+because a cache node fails or a popular key expires, the database
+suddenly sees <strong>ten times</strong> as many reads.</p>
+<p>The specific danger is many clients missing on the
+<strong>same</strong> key at the same moment, the thundering herd or
+cache stampede. OpenAI’s mitigation is a
+<strong>locking/leasing</strong> mechanism: when a key misses, only one
+reader gets the lease and queries PostgreSQL; other readers for that key
+wait for the result instead of all hitting the database. This is the
+same idea as the <strong>leases</strong> in Facebook’s memcache paper
+and as request coalescing in CDNs (the HTTP caching reading covers
+request collapsing).</p>
+<p>Leases fix the same-key herd. They don’t fix a cache that loses most
+of its contents at once, which is why the post groups cache failures
+with other upstream failures that the database must survive through rate
+limiting (next section).</p>
+<h2 id="rate-limiting-and-blockable-queries">8. Rate limiting and
+blockable queries</h2>
+<p>The post describes rate limiting at <strong>several layers</strong>:
+in the application, in the connection pooler, in the proxy and at the
+query level. Two details stand out.</p>
+<p><strong>Blockable query digests.</strong> Through ORM support, the
+team can <strong>block a specific query digest outright</strong>: a
+normalised query shape, such as “the 12-table join from endpoint X”.
+When one query pattern starts overwhelming the database, on-call
+engineers can switch it off without a deploy, sacrificing one feature to
+save the rest. It’s the database equivalent of a kill switch from the
+progressive delivery reading, and very few teams have it.</p>
+<p><strong>Retry discipline.</strong> Retry intervals must not be too
+short. A retry storm is the classic way a brief overload becomes a long
+outage, because clients keep load high exactly when the database needs
+it to drop. Exponential backoff with jitter and retry budgets, from the
+resilience patterns reading, are what stop that loop.</p>
+<h2 id="workload-isolation">9. Workload isolation</h2>
+<p>To contain noisy neighbours, OpenAI separates <strong>high-priority
+and low-priority</strong> workloads onto <strong>separate
+instances</strong>, and applies the same split across products. A
+runaway analytics query or a batch job then degrades its own tier, not
+the requests users are waiting on.</p>
+<p>This is the bulkhead pattern (see the resilience and cell-based
+architecture readings) applied to database replicas. It costs some
+efficiency, since capacity can’t be shared freely, but it turns “the
+database is slow for everyone” into “this one feature is slow”.</p>
+<h2 id="schema-changes-under-a-strict-budget">10. Schema changes under a
+strict budget</h2>
+<p>Schema changes on a busy single primary are dangerous because some
+<code>ALTER TABLE</code> operations take locks that block all reads and
+writes on a table, and a lock waiting in the queue blocks everything
+behind it (the online schema migrations reading explains the lock
+queue). OpenAI’s rules, from the post:</p>
+<ul>
+<li>Only <strong>lightweight schema changes</strong> are allowed: ones
+that don’t rewrite the table.</li>
+<li>Every schema change runs with a strict <strong>5-second
+timeout</strong>. If it can’t get its lock and finish quickly, it fails
+and is retried later rather than queueing and blocking traffic.</li>
+<li>Creating and dropping indexes is allowed only
+<strong>concurrently</strong> (<code>CREATE INDEX CONCURRENTLY</code>,
+<code>DROP INDEX CONCURRENTLY</code>).</li>
+<li>Backfills are rate-limited, even if that stretches them past a
+week.</li>
+</ul>
+<p>These rules make schema changes boring, which is the goal. A
+five-second ceiling is short enough that the worst case is a brief blip,
+not an outage.</p>
+<h2 id="the-one-sev-0-the-imagegen-launch">11. The one SEV-0: the
+ImageGen launch</h2>
+<p>In the twelve months before the post, there was a single SEV-0
+related to PostgreSQL. It happened during the viral launch of ChatGPT’s
+image generation, when <strong>more than 100 million users signed up
+within a week</strong> and <strong>write traffic rose more than
+tenfold</strong>.</p>
+<p>That incident is the clearest illustration of the single-primary
+trade-off. Reads were fine, because they scale out. Writes, especially
+sign-ups and everything that comes with creating accounts, couldn’t be
+spread out, and a tenfold jump hit the one place that can’t be scaled
+horizontally in minutes. Many of the mitigations in this case study
+(moving write-heavy workloads out, lazy writes, rate limits, isolation)
+reduce how much a launch like that can concentrate on the primary.</p>
+<p>The post also notes that several earlier incidents were caused by
+PostgreSQL overload <strong>triggered upstream</strong>: cache failures,
+expensive joins, write storms. The database is often where an incident
+shows up, not where it starts.</p>
+<h2 id="whats-next-more-replicas-not-shards">12. What’s next: more
+replicas, not shards</h2>
+<p>The near-term plans are incremental:</p>
+<ul>
+<li>Keep migrating the remaining hard-to-shard, write-heavy workloads
+off the primary.</li>
+<li>Roll out <strong>cascading replication</strong>, being tested with
+Azure, where some replicas receive WAL from the primary and relay it to
+others. The primary then streams WAL to a few relays instead of to every
+replica, which the post says could allow <strong>more than 100
+replicas</strong>. The cost is slightly higher lag on the downstream
+replicas and an extra layer to monitor and fail over.</li>
+<li>Explore sharded PostgreSQL or other distributed systems over the
+longer term, but not as an immediate priority.</li>
+</ul>
+<h2 id="what-to-copy">13. What to copy</h2>
+<p>Most teams will never run 50 replicas, but the practices transfer
+directly:</p>
+<ul>
+<li><strong>Treat primary write capacity as a budget.</strong> Review
+new write paths, and default new write-heavy features to a store that
+scales writes horizontally.</li>
+<li><strong>Stop the growth before you need to shard.</strong> You don’t
+have to shard the existing database if you stop adding to it.</li>
+<li><strong>Keep every query cheap and bounded.</strong> Statement and
+idle-in-transaction timeouts, review of ORM-generated SQL, no surprise
+12-table joins on hot paths.</li>
+<li><strong>Pool connections</strong> with PgBouncer or similar, close
+to the database and in the same region as clients.</li>
+<li><strong>Protect the database from upstream failures</strong>: cache
+leases for herds, rate limits at several layers, backoff and retry
+budgets, and a way to block a single query shape without deploying.</li>
+<li><strong>Isolate workloads</strong> by priority, so batch and
+analytics can’t hurt interactive traffic.</li>
+<li><strong>Make schema changes boring</strong> with short lock
+timeouts, concurrent index builds and slow, throttled backfills.</li>
+<li><strong>Plan for launches.</strong> Viral growth is a write problem
+as much as a read problem. Load-test write paths at 10x.</li>
+</ul>
+<p>And one more, about reading case studies in general: OpenAI’s post is
+upfront that this design depends on its workload being read-heavy and on
+moving write-heavy data elsewhere. If your workload is write-heavy and
+can’t be split, the Figma-style sharding path in the earlier reading is
+the more relevant story.</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>OpenAI runs ChatGPT’s core PostgreSQL on one unsharded Azure primary
+with a hot standby and nearly 50 read replicas across regions, at
+millions of QPS, low double-digit millisecond p99 and five nines
+(January 2026).</li>
+<li>It works because the workload is read-heavy and because OpenAI
+stopped the primary’s write growth: shardable, write-heavy workloads
+moved to sharded systems like Cosmos DB, and new tables and workloads go
+there by default.</li>
+<li>The pain points are generic: write spikes, MVCC bloat and
+autovacuum, WAL fan-out to many replicas, a 5,000-connection limit,
+expensive ORM-generated joins, and cache-miss, connection and retry
+storms.</li>
+<li>Mitigations: PgBouncer in transaction/statement mode (connection
+time 50 ms to 5 ms), cache leases so one reader per missed key hits the
+database, rate limits at four layers, blockable query digests,
+priority-tier isolation, timeouts, and lazy writes.</li>
+<li>Schema changes are limited to lightweight ones with a 5-second
+timeout and concurrent index builds; backfills are throttled even if
+they take over a week.</li>
+<li>The only SEV-0 in a year came from a tenfold write surge when 100
+million users signed up in a week for ImageGen: writes are the single
+primary’s weak point.</li>
+<li>Next is cascading replication to pass 100 replicas; sharding
+Postgres is not a near-term priority.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>What is your main database’s read-to-write ratio, and what share of
+its writes come from workloads that could be sharded by user or tenant?
+Would a “no new tables here” rule be realistic for your team?</li>
+<li>If your cache’s hit rate dropped from 99% to 90% for five minutes,
+how many extra queries per second would your database see? What would
+stop that from becoming an outage?</li>
+<li>Could your on-call engineers block one specific query shape in
+production right now, without a deploy? What would you need to build to
+make that possible?</li>
+<li>OpenAI allows schema changes a 5-second lock timeout and lets
+backfills take a week. What are your equivalent rules, and what has gone
+wrong when they weren’t followed?</li>
+<li>Imagine your product goes viral and sign-ups rise 10x in a week.
+Which write paths would hit your primary hardest, and which could you
+defer, batch or move?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Bohan Zhang, “Scaling PostgreSQL to power 800 million ChatGPT
+users”, OpenAI engineering blog, 22 January 2026.
+https://openai.com/index/scaling-postgresql/</li>
+<li>PostgreSQL documentation: MVCC and routine vacuuming, streaming and
+cascading replication, <code>idle_in_transaction_session_timeout</code>
+and <code>statement_timeout</code>,
+<code>CREATE INDEX CONCURRENTLY</code>.</li>
+<li>PgBouncer documentation: pooling modes and their feature
+limitations.</li>
+<li>Rajesh Nishtala et al., “Scaling Memcache at Facebook”, NSDI 2013
+(leases against thundering herds).</li>
+<li>Marc Brooker, “Exponential Backoff And Jitter”, AWS Architecture
+Blog, 2015.</li>
+<li>Microsoft Azure documentation, Azure Database for PostgreSQL
+flexible server (high availability, read replicas, connection limits)
+and Azure Cosmos DB partitioning.</li>
+<li>Earlier readings on this site: Figma’s Postgres sharding, connection
+pooling, replication and failover, online schema migrations, resilience
+patterns, and HTTP and CDN caching.</li>
+</ul>
+<p><em>Verification note: all OpenAI-specific facts and figures
+(architecture, replica count, connection limit, PgBouncer result,
+rate-limiting layers, query digest blocking, isolation tiers, schema
+change rules, the ImageGen SEV-0, cascading replication plans and
+outcomes) were checked against OpenAI’s post today. Explanations of
+MVCC, WAL fan-out, pooling modes, leases and retry behaviour are general
+background from the listed documentation and earlier readings, not
+claims about OpenAI’s exact configuration.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/case-study.html">Case Study</a><a class="chip" href="/topics/databases.html">Databases</a></div>
+          <div class="daynav"><a href="/reading/unique-id-generation.html"><div class="kicker">← Older · Dec 14</div><div class="t">Unique IDs at scale: auto-increment, UUIDs, Snowflake and UUIDv7</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
