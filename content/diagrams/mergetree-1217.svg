@@ -1,0 +1,92 @@
+<svg viewBox="0 0 760 404" role="img" aria-label="ClickHouse MergeTree: each insert writes a small immutable sorted part, background merges combine parts, and inside a part each column is a separate compressed file divided into granules of 8,192 rows, with a sparse primary index holding one key per granule so a query reads only the matching granules of the columns it needs" font-size="13"><defs><marker id="ch1217" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">MergeTree: immutable sorted parts, columns in granules, a sparse index</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Writes create parts; merges keep the part count down. Reads skip whole granules using the index and read only needed columns.</text>
+<rect x="24" y="72" width="100" height="26" rx="6" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1"></rect>
+<text x="74" y="89" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">INSERT batch</text>
+<line x1="126" y1="85" x2="146" y2="85" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ch1217)"></line>
+<rect x="150" y="72" width="110" height="26" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></rect>
+<text x="205" y="89" text-anchor="middle" font-size="10.5" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">part 1_1_0</text>
+<line x1="262" y1="85" x2="306" y2="98" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ch1217)"></line>
+<rect x="24" y="106" width="100" height="26" rx="6" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1"></rect>
+<text x="74" y="123" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">INSERT batch</text>
+<line x1="126" y1="119" x2="146" y2="119" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ch1217)"></line>
+<rect x="150" y="106" width="110" height="26" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></rect>
+<text x="205" y="123" text-anchor="middle" font-size="10.5" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">part 2_2_0</text>
+<line x1="262" y1="119" x2="306" y2="106" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ch1217)"></line>
+<rect x="24" y="140" width="100" height="26" rx="6" fill="var(--cds-chart-categorical-1)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-1)" stroke-width="1"></rect>
+<text x="74" y="157" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">INSERT batch</text>
+<line x1="126" y1="153" x2="146" y2="153" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ch1217)"></line>
+<rect x="150" y="140" width="110" height="26" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.14" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></rect>
+<text x="205" y="157" text-anchor="middle" font-size="10.5" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">part 3_3_0</text>
+<line x1="262" y1="153" x2="306" y2="114" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ch1217)"></line>
+<rect x="310" y="80" width="150" height="54" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.24" stroke="var(--cds-chart-categorical-2)" stroke-width="1.4"></rect>
+<text x="385" y="102" text-anchor="middle" font-size="11.5" font-weight="600" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">part 1_3_1</text>
+<text x="385" y="121" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">background merge</text>
+<text x="482" y="88" font-size="11" fill="var(--cds-text-secondary)">Every INSERT writes a new immutable part,</text>
+<text x="482" y="105" font-size="11" fill="var(--cds-text-secondary)">sorted by the table's ORDER BY key.</text>
+<text x="482" y="122" font-size="11" fill="var(--cds-text-secondary)">Merges combine parts in the background.</text>
+<text x="482" y="139" font-size="11" fill="var(--cds-text-secondary)">Thousands of tiny inserts outrun merging:</text>
+<text x="482" y="156" font-size="11" fill="var(--cds-text-secondary)">batch 10k to 100k rows, or use async inserts.</text>
+<line x1="24" y1="184" x2="736" y2="184" stroke="var(--cds-chart-axis)" stroke-opacity="0.4" stroke-width="1"></line>
+<text x="24" y="206" font-size="12" font-weight="600" fill="var(--cds-text-primary)">Inside one part</text>
+<text x="79" y="224" text-anchor="middle" font-size="10.5" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">primary.idx</text>
+<text x="215" y="224" text-anchor="middle" font-size="10.5" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">timestamp.bin</text>
+<text x="335" y="224" text-anchor="middle" font-size="10.5" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">user_id.bin</text>
+<text x="455" y="224" text-anchor="middle" font-size="10.5" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">url.bin</text>
+<text x="575" y="224" text-anchor="middle" font-size="10.5" font-family="ui-monospace, monospace" fill="var(--cds-text-primary)">status.bin</text>
+<rect x="24" y="232" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-3)" fill-opacity="0.1" stroke="var(--cds-chart-categorical-3)" stroke-width="1"></rect>
+<text x="79" y="246" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">key @ row 0</text>
+<rect x="160" y="232" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="215" y="246" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 0</text>
+<rect x="280" y="232" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="335" y="246" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 0</text>
+<rect x="400" y="232" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="455" y="246" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 0</text>
+<rect x="520" y="232" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="575" y="246" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 0</text>
+<rect x="24" y="256" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-3)" fill-opacity="0.3" stroke="var(--cds-chart-categorical-3)" stroke-width="1"></rect>
+<text x="79" y="270" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">key @ row 8192</text>
+<rect x="160" y="256" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.45" stroke="var(--cds-chart-categorical-5)" stroke-width="1.4"></rect>
+<text x="215" y="270" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 1</text>
+<rect x="280" y="256" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="335" y="270" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 1</text>
+<rect x="400" y="256" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.45" stroke="var(--cds-chart-categorical-5)" stroke-width="1.4"></rect>
+<text x="455" y="270" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 1</text>
+<rect x="520" y="256" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="575" y="270" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 1</text>
+<rect x="24" y="280" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-3)" fill-opacity="0.3" stroke="var(--cds-chart-categorical-3)" stroke-width="1"></rect>
+<text x="79" y="294" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">key @ row 16384</text>
+<rect x="160" y="280" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.45" stroke="var(--cds-chart-categorical-5)" stroke-width="1.4"></rect>
+<text x="215" y="294" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 2</text>
+<rect x="280" y="280" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="335" y="294" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 2</text>
+<rect x="400" y="280" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.45" stroke="var(--cds-chart-categorical-5)" stroke-width="1.4"></rect>
+<text x="455" y="294" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 2</text>
+<rect x="520" y="280" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="575" y="294" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 2</text>
+<rect x="24" y="304" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-3)" fill-opacity="0.1" stroke="var(--cds-chart-categorical-3)" stroke-width="1"></rect>
+<text x="79" y="318" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">key @ row 24576</text>
+<rect x="160" y="304" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="215" y="318" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 3</text>
+<rect x="280" y="304" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="335" y="318" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 3</text>
+<rect x="400" y="304" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="455" y="318" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 3</text>
+<rect x="520" y="304" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="575" y="318" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 3</text>
+<rect x="24" y="328" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-3)" fill-opacity="0.1" stroke="var(--cds-chart-categorical-3)" stroke-width="1"></rect>
+<text x="79" y="342" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">key @ row 32768</text>
+<rect x="160" y="328" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="215" y="342" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 4</text>
+<rect x="280" y="328" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="335" y="342" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 4</text>
+<rect x="400" y="328" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="455" y="342" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 4</text>
+<rect x="520" y="328" width="110" height="20" rx="3" fill="var(--cds-chart-categorical-5)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-5)" stroke-width="0.8"></rect>
+<text x="575" y="342" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">granule 4</text>
+<text x="644" y="262" font-size="10.5" fill="var(--cds-text-primary)">Query reads</text>
+<text x="644" y="278" font-size="10.5" fill="var(--cds-text-primary)">granules 1-2 of</text>
+<text x="644" y="294" font-size="10.5" fill="var(--cds-text-primary)">timestamp, url</text>
+<text x="24" y="372" font-size="11.5" fill="var(--cds-text-secondary)">One index entry per granule (8,192 rows by default) keeps the index tiny enough for memory. Mark files map each granule</text>
+<text x="24" y="390" font-size="11.5" fill="var(--cds-text-secondary)">to an offset in each compressed column file, so the engine can seek straight to the granules it needs.</text>
+</svg>
