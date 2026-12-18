@@ -1,0 +1,46 @@
+<svg viewBox="0 0 760 346" role="img" aria-label="Three multi-tenant isolation models: silo gives each tenant its own application and database, bridge shares the application tier but gives each tenant its own database, and pool shares both, isolating tenants with a tenant_id column and row-level policies. Moving from silo to pool trades isolation and per-tenant cost visibility for cost efficiency and agility" font-size="13"><defs><marker id="mt1218" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Silo, bridge and pool: where tenants share and where they don't</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Each tenant (A, B, C) in its own colour; purple boxes are shared by all tenants.</text>
+<text x="136" y="84" text-anchor="middle" font-size="13" font-weight="600" fill="var(--cds-text-primary)">Silo</text>
+<text x="380" y="84" text-anchor="middle" font-size="13" font-weight="600" fill="var(--cds-text-primary)">Bridge</text>
+<text x="624" y="84" text-anchor="middle" font-size="13" font-weight="600" fill="var(--cds-text-primary)">Pool</text>
+<rect x="24" y="96" width="64" height="40" rx="6" fill="var(--cds-chart-categorical-1)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="56.0" y="120.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">app A</text>
+<rect x="24" y="148" width="64" height="48" rx="6" fill="var(--cds-chart-categorical-1)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="56.0" y="176.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">DB A</text>
+<rect x="104" y="96" width="64" height="40" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="136.0" y="120.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">app B</text>
+<rect x="104" y="148" width="64" height="48" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="136.0" y="176.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">DB B</text>
+<rect x="184" y="96" width="64" height="40" rx="6" fill="var(--cds-chart-categorical-3)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="216.0" y="120.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">app C</text>
+<rect x="184" y="148" width="64" height="48" rx="6" fill="var(--cds-chart-categorical-3)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="216.0" y="176.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">DB C</text>
+<rect x="268" y="96" width="224" height="40" rx="6" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="380.0" y="120.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">shared app tier</text>
+<rect x="268" y="148" width="64" height="48" rx="6" fill="var(--cds-chart-categorical-1)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="300.0" y="176.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">DB A</text>
+<rect x="348" y="148" width="64" height="48" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="380.0" y="176.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">DB B</text>
+<rect x="428" y="148" width="64" height="48" rx="6" fill="var(--cds-chart-categorical-3)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="460.0" y="176.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">DB C</text>
+<rect x="512" y="96" width="224" height="40" rx="6" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="624.0" y="120.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">shared app tier</text>
+<rect x="512" y="148" width="224" height="48" rx="6" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<rect x="522" y="156" width="18" height="10" fill="var(--cds-chart-categorical-1)" fill-opacity="0.5"></rect>
+<rect x="522" y="170" width="18" height="10" fill="var(--cds-chart-categorical-2)" fill-opacity="0.5"></rect>
+<rect x="546" y="156" width="18" height="10" fill="var(--cds-chart-categorical-2)" fill-opacity="0.5"></rect>
+<rect x="546" y="170" width="18" height="10" fill="var(--cds-chart-categorical-3)" fill-opacity="0.5"></rect>
+<rect x="570" y="156" width="18" height="10" fill="var(--cds-chart-categorical-3)" fill-opacity="0.5"></rect>
+<rect x="570" y="170" width="18" height="10" fill="var(--cds-chart-categorical-1)" fill-opacity="0.5"></rect>
+<text x="602" y="168" font-size="10.5" fill="var(--cds-text-primary)">one DB, rows tagged</text>
+<text x="602" y="183" font-size="10.5" fill="var(--cds-text-primary)">by tenant_id + RLS</text>
+<text x="136" y="218" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Separate stack per tenant</text>
+<text x="380" y="218" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Shared compute, separate data</text>
+<text x="624" y="218" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Shared everything, policy-isolated</text>
+<line x1="40" y1="254" x2="720" y2="254" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-start="url(#mt1218)" marker-end="url(#mt1218)"></line>
+<text x="40" y="244" font-size="11" fill="var(--cds-text-primary)">stronger isolation, simple per-tenant cost, small blast radius</text>
+<text x="720" y="274" text-anchor="end" font-size="11" fill="var(--cds-text-primary)">lower cost per tenant, one deploy, fast onboarding</text>
+<text x="24" y="314" font-size="11.5" fill="var(--cds-text-secondary)">Real products mix models per layer and per tier: pool by default, silo for regulated or premium tenants.</text>
+<text x="24" y="332" font-size="11.5" fill="var(--cds-text-secondary)">Terms from AWS's SaaS Tenant Isolation Strategies whitepaper.</text>
+</svg>

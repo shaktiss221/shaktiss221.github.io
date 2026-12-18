@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Multi-tenant SaaS: isolating customers who share everything · The Daily Commit</title>
+  <meta name="description" content="How SaaS systems serve thousands of customers from shared infrastructure without leaking data or letting one customer slow down the rest. Covers tenants versus users, why authentication is not isolation, silo, pool and bridge models and tier-based isolation, carrying tenant context safely, tenant_id schemas, Postgres row-level security and its pooling pitfalls, scoped cloud credentials, Salesforce&#x27;s metadata-driven design, schema- and database-per-tenant trade-offs, sharding by tenant and whale tenants, noisy neighbours and fairness, cross-tenant leaks through caches, search and jobs, per-tenant keys, metering, and Atlassian&#x27;s 2022 outage as a lesson in per-tenant restore.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Multi-tenant SaaS: isolating customers who share everything</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>16 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#tenants-users-and-what-isolation-means">Tenants, users, and
+what isolation means</a><a href="#isolation-models-silo-pool-and-bridge">Isolation models:
+silo, pool and bridge</a><a href="#tenant-context-knowing-who-youre-serving">Tenant context:
+knowing who you’re serving</a><a href="#isolating-data-in-a-shared-database">Isolating data in a
+shared database</a><a href="#schema-per-tenant-database-per-tenant-and-sharding-by-tenant">Schema per tenant, database per tenant, and sharding by tenant</a><a href="#noisy-neighbours">Noisy neighbours</a><a href="#where-cross-tenant-leaks-actually-happen">Where cross-tenant
+leaks actually happen</a><a href="#encryption-residency-and-compliance">Encryption, residency
+and compliance</a><a href="#operating-per-tenant-metering-lifecycle-and-restore">Operating per tenant: metering, lifecycle and restore</a><a href="#choosing-and-evolving">Choosing and evolving</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 16 min left</div>
+      </nav>
+      <article class="article" data-slug="multi-tenant-saas" data-minutes="16">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/infrastructure.html">Infrastructure</a> · December 18, 2026 · 16 min</div>
+        <h1>Multi-tenant SaaS: isolating customers who share everything</h1>
+        <p class="dek">How SaaS systems serve thousands of customers from shared infrastructure without leaking data or letting one customer slow down the rest. Covers tenants versus users, why authentication is not isolation, silo, pool and bridge models and tier-based isolation, carrying tenant context safely, tenant_id schemas, Postgres row-level security and its pooling pitfalls, scoped cloud credentials, Salesforce&#x27;s metadata-driven design, schema- and database-per-tenant trade-offs, sharding by tenant and whale tenants, noisy neighbours and fairness, cross-tenant leaks through caches, search and jobs, per-tenant keys, metering, and Atlassian&#x27;s 2022 outage as a lesson in per-tenant restore.</p>
+<p>Almost every B2B product is multi-tenant: one running system serves
+many customer organisations, each of which believes it has its own
+private application. Sharing is what makes SaaS economical, since one
+deployment, one database cluster and one on-call rotation serve
+thousands of customers. It is also what makes SaaS risky. A missing
+<code>WHERE tenant_id = ?</code> shows one company’s invoices to
+another. A single customer’s bulk import slows everyone’s dashboards. A
+cleanup script with the wrong IDs deletes hundreds of customers at once.
+This reading covers the main isolation models, the techniques that keep
+tenants apart in shared code and shared databases, the noisy-neighbour
+problem, the less obvious places where data leaks, and the operational
+work (per-tenant metering, migration and restore) that separates a SaaS
+platform from a single-customer application.</p>
+<h2 id="tenants-users-and-what-isolation-means">1. Tenants, users, and
+what isolation means</h2>
+<p>A <strong>tenant</strong> is the unit of ownership and billing: a
+company, a workspace, an organisation. <strong>Users</strong> belong to
+tenants. Most data belongs to exactly one tenant, and the core promise
+of a SaaS product is that tenants can’t see or affect each other’s
+data.</p>
+<p>AWS’s whitepaper on SaaS tenant isolation makes a point worth
+repeating: <strong>authentication and authorization are not the same as
+isolation</strong>. Checking that a user logged in and has the “admin”
+role says nothing about whether the code path they hit will only touch
+their own tenant’s rows. Isolation is a property of the whole system:
+the database queries, caches, search indexes, background jobs, logs and
+exports. It has to be enforced as close to the data as possible, so that
+a bug in one handler can’t cross the boundary.</p>
+<p>Isolation has two sides:</p>
+<ul>
+<li><strong>Security isolation</strong>: tenants can’t read or modify
+each other’s data.</li>
+<li><strong>Performance isolation</strong>: one tenant’s load can’t
+degrade service for others (the noisy-neighbour problem).</li>
+</ul>
+<p>Different architectures provide different amounts of each.</p>
+<h2 id="isolation-models-silo-pool-and-bridge">2. Isolation models:
+silo, pool and bridge</h2>
+<p>AWS’s terminology has become the common vocabulary.</p>
+<figure class="diagram"><svg viewBox="0 0 760 346" role="img" aria-label="Three multi-tenant isolation models: silo gives each tenant its own application and database, bridge shares the application tier but gives each tenant its own database, and pool shares both, isolating tenants with a tenant_id column and row-level policies. Moving from silo to pool trades isolation and per-tenant cost visibility for cost efficiency and agility" font-size="13"><defs><marker id="mt1218" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Silo, bridge and pool: where tenants share and where they don't</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Each tenant (A, B, C) in its own colour; purple boxes are shared by all tenants.</text>
+<text x="136" y="84" text-anchor="middle" font-size="13" font-weight="600" fill="var(--cds-text-primary)">Silo</text>
+<text x="380" y="84" text-anchor="middle" font-size="13" font-weight="600" fill="var(--cds-text-primary)">Bridge</text>
+<text x="624" y="84" text-anchor="middle" font-size="13" font-weight="600" fill="var(--cds-text-primary)">Pool</text>
+<rect x="24" y="96" width="64" height="40" rx="6" fill="var(--cds-chart-categorical-1)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="56.0" y="120.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">app A</text>
+<rect x="24" y="148" width="64" height="48" rx="6" fill="var(--cds-chart-categorical-1)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="56.0" y="176.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">DB A</text>
+<rect x="104" y="96" width="64" height="40" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="136.0" y="120.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">app B</text>
+<rect x="104" y="148" width="64" height="48" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="136.0" y="176.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">DB B</text>
+<rect x="184" y="96" width="64" height="40" rx="6" fill="var(--cds-chart-categorical-3)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="216.0" y="120.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">app C</text>
+<rect x="184" y="148" width="64" height="48" rx="6" fill="var(--cds-chart-categorical-3)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="216.0" y="176.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">DB C</text>
+<rect x="268" y="96" width="224" height="40" rx="6" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="380.0" y="120.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">shared app tier</text>
+<rect x="268" y="148" width="64" height="48" rx="6" fill="var(--cds-chart-categorical-1)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="300.0" y="176.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">DB A</text>
+<rect x="348" y="148" width="64" height="48" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="380.0" y="176.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">DB B</text>
+<rect x="428" y="148" width="64" height="48" rx="6" fill="var(--cds-chart-categorical-3)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="460.0" y="176.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">DB C</text>
+<rect x="512" y="96" width="224" height="40" rx="6" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="624.0" y="120.0" text-anchor="middle" font-size="11" fill="var(--cds-text-primary)">shared app tier</text>
+<rect x="512" y="148" width="224" height="48" rx="6" fill="var(--cds-chart-categorical-5)" fill-opacity="0.16" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<rect x="522" y="156" width="18" height="10" fill="var(--cds-chart-categorical-1)" fill-opacity="0.5"></rect>
+<rect x="522" y="170" width="18" height="10" fill="var(--cds-chart-categorical-2)" fill-opacity="0.5"></rect>
+<rect x="546" y="156" width="18" height="10" fill="var(--cds-chart-categorical-2)" fill-opacity="0.5"></rect>
+<rect x="546" y="170" width="18" height="10" fill="var(--cds-chart-categorical-3)" fill-opacity="0.5"></rect>
+<rect x="570" y="156" width="18" height="10" fill="var(--cds-chart-categorical-3)" fill-opacity="0.5"></rect>
+<rect x="570" y="170" width="18" height="10" fill="var(--cds-chart-categorical-1)" fill-opacity="0.5"></rect>
+<text x="602" y="168" font-size="10.5" fill="var(--cds-text-primary)">one DB, rows tagged</text>
+<text x="602" y="183" font-size="10.5" fill="var(--cds-text-primary)">by tenant_id + RLS</text>
+<text x="136" y="218" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Separate stack per tenant</text>
+<text x="380" y="218" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Shared compute, separate data</text>
+<text x="624" y="218" text-anchor="middle" font-size="11" fill="var(--cds-text-secondary)">Shared everything, policy-isolated</text>
+<line x1="40" y1="254" x2="720" y2="254" stroke="var(--cds-chart-axis)" stroke-width="1.4" marker-start="url(#mt1218)" marker-end="url(#mt1218)"></line>
+<text x="40" y="244" font-size="11" fill="var(--cds-text-primary)">stronger isolation, simple per-tenant cost, small blast radius</text>
+<text x="720" y="274" text-anchor="end" font-size="11" fill="var(--cds-text-primary)">lower cost per tenant, one deploy, fast onboarding</text>
+<text x="24" y="314" font-size="11.5" fill="var(--cds-text-secondary)">Real products mix models per layer and per tier: pool by default, silo for regulated or premium tenants.</text>
+<text x="24" y="332" font-size="11.5" fill="var(--cds-text-secondary)">Terms from AWS's SaaS Tenant Isolation Strategies whitepaper.</text>
+</svg></figure>
+<p><strong>Silo.</strong> Each tenant gets dedicated resources: its own
+database, its own compute, sometimes its own cloud account or VPC. It’s
+still SaaS if onboarding, identity, metering and operations are shared,
+but the runtime is separate.</p>
+<ul>
+<li>Strengths: strong isolation that’s easy to explain to auditors, no
+noisy neighbours, simple per-tenant cost tracking, small blast
+radius.</li>
+<li>Weaknesses: cost (idle resources aren’t shared), cloud account and
+service limits, slower onboarding, and operational sprawl: thousands of
+stacks to deploy, upgrade and monitor.</li>
+</ul>
+<p><strong>Pool.</strong> Tenants share compute and storage, and
+isolation is enforced logically, for example with a
+<code>tenant_id</code> on every row.</p>
+<ul>
+<li>Strengths: cost efficiency, one deployment, fast onboarding (a new
+tenant is a row, not a stack), easier to operate and evolve.</li>
+<li>Weaknesses: noisy neighbours, harder per-tenant cost attribution, a
+shared blast radius, and sometimes customer or regulator pushback.</li>
+</ul>
+<p><strong>Bridge.</strong> A mix, chosen per layer: for example, a
+shared (pooled) application tier with a separate (siloed) database per
+tenant.</p>
+<p><strong>Tier-based isolation.</strong> Different customer tiers get
+different models: standard customers in the pool, premium or regulated
+customers in a silo. AWS recommends that silo tenants still run the same
+product version as the pool, so operations stay centralised, and warns
+that too many silo tenants pull the business back into running a fleet
+of single-tenant deployments.</p>
+<p>Most mature products end up here: pool by default, with a path to
+dedicated infrastructure for customers who need it and pay for it.</p>
+<h2 id="tenant-context-knowing-who-youre-serving">3. Tenant context:
+knowing who you’re serving</h2>
+<p>Every request, job and event must carry a trustworthy answer to
+“which tenant is this for?”.</p>
+<ul>
+<li><strong>Resolve the tenant at the edge</strong>, from something the
+server controls or verifies: the authenticated session or token (a
+<code>tenant_id</code> claim in a signed JWT), or the subdomain
+cross-checked against the user’s memberships. <strong>Never trust a
+tenant ID supplied in the request body or a header</strong> without
+checking it against the authenticated identity. That’s the multi-tenant
+version of the broken object-level authorization bug in the
+authorization reading.</li>
+<li><strong>Propagate it explicitly.</strong> Put tenant context in the
+request context object your framework passes around, in outgoing RPC
+metadata, and in every message and job payload. A background job that
+runs “for all tenants” by accident is a common source of cross-tenant
+bugs.</li>
+<li><strong>Make it hard to forget.</strong> Data access layers should
+require a tenant context to construct a query (a repository that takes
+the tenant at construction, or a default scope that’s always applied),
+rather than relying on each developer to add the filter.</li>
+<li><strong>Log and trace it.</strong> Include tenant ID in structured
+logs, trace attributes and metrics labels (carefully, since thousands of
+tenants can be a cardinality problem; see the observability reading).
+Most incidents start with “which tenants are affected?”.</li>
+</ul>
+<h2 id="isolating-data-in-a-shared-database">4. Isolating data in a
+shared database</h2>
+<p>In the pool model, the most common design is a <code>tenant_id</code>
+column on every tenant-owned table.</p>
+<h3 id="schema-conventions">Schema conventions</h3>
+<ul>
+<li>Put <code>tenant_id</code> on <strong>every</strong> tenant-owned
+table, including child tables, even when it could be derived through a
+join. Redundancy here buys safety and query speed.</li>
+<li>Make <code>tenant_id</code> the <strong>leading column</strong> of
+primary keys and indexes, such as <code>(tenant_id, id)</code>. Every
+query filters by tenant first, and it keeps each tenant’s rows
+clustered, which also makes moving a tenant to another shard later much
+easier.</li>
+<li>Include <code>tenant_id</code> in <strong>foreign keys</strong>,
+such as <code>(tenant_id, project_id)</code> referencing
+<code>projects(tenant_id, id)</code>, so a row can’t reference another
+tenant’s row even through a bug.</li>
+<li>Make uniqueness <strong>per tenant</strong>:
+<code>UNIQUE (tenant_id, email)</code>, not <code>UNIQUE (email)</code>,
+unless the value really is global.</li>
+</ul>
+<h3 id="row-level-security-in-postgres">Row-level security in
+Postgres</h3>
+<p>Application filters fail when someone forgets one. <strong>Row-level
+security (RLS)</strong> moves the filter into the database:</p>
+<pre class="sql"><code>ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE invoices FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON invoices
+  USING (tenant_id = current_setting(&#39;app.tenant_id&#39;)::uuid)
+  WITH CHECK (tenant_id = current_setting(&#39;app.tenant_id&#39;)::uuid);</code></pre>
+<p>The application sets <code>app.tenant_id</code> at the start of each
+transaction, and Postgres adds the condition to every query on the
+table, including ones that forgot it. The <code>WITH CHECK</code> clause
+stops inserts and updates from writing rows for another tenant. AWS’s
+isolation whitepaper uses exactly this approach for pooled Aurora
+PostgreSQL, because IAM can’t scope access to individual rows.</p>
+<p>The pitfalls are mostly operational:</p>
+<ul>
+<li><strong>Table owners and superusers bypass RLS</strong> by default,
+and so do roles with <code>BYPASSRLS</code>. Run the application as a
+separate role that doesn’t own the tables, or use
+<code>FORCE ROW LEVEL SECURITY</code>.</li>
+<li><strong>Connection pooling.</strong> With transaction-mode poolers
+such as PgBouncer (see the connection pooling reading), a session-level
+<code>SET</code> can leak to the next transaction that reuses the
+connection. Use <code>SET LOCAL</code> (or
+<code>set_config(..., true)</code>) inside each transaction so the
+setting disappears at commit.</li>
+<li><strong>Unset context.</strong> Decide what happens when the setting
+is missing. A policy that errors (or matches nothing) is safer than one
+that matches everything.</li>
+<li><strong>Performance.</strong> The policy predicate must be able to
+use indexes, which is another reason to lead indexes with
+<code>tenant_id</code>. Avoid policies that call expensive functions per
+row.</li>
+<li><strong>Admin and cross-tenant jobs</strong> need a deliberate,
+audited way to bypass RLS, not a shared superuser connection
+string.</li>
+</ul>
+<h3 id="other-stores">Other stores</h3>
+<ul>
+<li><strong>DynamoDB</strong>: put the tenant ID at the start of the
+partition key and use IAM conditions on the leading key, so credentials
+scoped to a tenant can only touch that tenant’s items.</li>
+<li><strong>Object storage</strong>: prefix keys with the tenant ID and
+scope credentials to the prefix.</li>
+<li><strong>Scoped credentials at runtime</strong>: the AWS whitepaper
+describes services requesting tenant-scoped credentials from a “token
+vending machine” that fills IAM policy templates with the tenant ID.
+Shared compute then accesses storage with credentials that physically
+can’t reach other tenants’ data, even if the code is wrong.</li>
+</ul>
+<h3 id="a-different-extreme-salesforces-metadata-driven-design">A
+different extreme: Salesforce’s metadata-driven design</h3>
+<p>Salesforce takes pooling further than most. Custom objects and fields
+that customers define aren’t real tables. They’re
+<strong>metadata</strong> rows (in what Salesforce calls the Universal
+Data Dictionary), and record data lives in a single shared wide table
+with generic, variable-length string “flex” columns, plus pivot tables
+that implement indexes, uniqueness and relationships. Everything is
+<strong>partitioned by organisation ID</strong>, so queries prune to one
+tenant’s partition. Its query optimiser keeps statistics per tenant,
+group and user, because data distributions differ wildly between
+customers. And <strong>governor limits</strong> cap the CPU time,
+memory, queries and DML each customer’s code can use per transaction,
+which is how one customer’s custom code is prevented from hurting
+everyone else. It’s an extreme design, but it shows how far a pooled
+system can go when tenant isolation is built into the platform.</p>
+<h2 id="schema-per-tenant-database-per-tenant-and-sharding-by-tenant">5.
+Schema per tenant, database per tenant, and sharding by tenant</h2>
+<p>Between “all tenants in one table” and “a full stack per tenant” are
+intermediate options for the data layer.</p>
+<p><strong>Schema per tenant.</strong> Each tenant gets its own Postgres
+schema with identical tables. Isolation is clearer, and per-tenant
+backup and deletion are easier. But thousands of schemas mean a huge
+system catalog, migrations that must run thousands of times (and can
+fail halfway across the fleet), and connection pools that can’t share
+prepared statements. It tends to work for hundreds of tenants, not
+hundreds of thousands.</p>
+<p><strong>Database per tenant.</strong> Stronger still, and natural
+with SQLite-per-tenant or serverless databases (see the SQLite reading).
+The same migration and fleet-management issues apply, and cross-tenant
+reporting needs a separate pipeline.</p>
+<p><strong>Sharding by tenant.</strong> For large pooled systems, the
+standard approach is to shard on <code>tenant_id</code>, keeping all of
+one tenant’s data on one shard so most queries hit a single shard and
+cross-tenant joins never happen. Notion, Figma and many others shard
+this way (the Figma reading covers the mechanics). It requires:</p>
+<ul>
+<li>a <strong>directory</strong> mapping tenants to shards, so tenants
+can be moved;</li>
+<li>tooling to <strong>move a tenant</strong> between shards online,
+which is much easier if every table has <code>tenant_id</code> leading
+its keys;</li>
+<li>a plan for <strong>whale tenants</strong> whose data or traffic is
+too big for one shard. They usually get a dedicated shard, which is
+tier-based isolation again, or a second-level sharding key within the
+tenant.</li>
+</ul>
+<h2 id="noisy-neighbours">6. Noisy neighbours</h2>
+<p>In the pool, tenants compete for CPU, database connections, I/O,
+queue capacity and rate limits of downstream APIs. Usage across tenants
+is typically extremely skewed: a handful of large or misbehaving tenants
+generate a large share of the load. Defences work at several layers.</p>
+<ul>
+<li><strong>Per-tenant rate limits and quotas</strong> at the API edge,
+sized by plan (see the rate limiting and API design readings). Return
+clear 429s with retry hints.</li>
+<li><strong>Fair scheduling of background work.</strong> A single FIFO
+job queue lets one tenant’s bulk import delay everyone’s emails. Use
+per-tenant queues or fair-share scheduling (round-robin across tenants,
+weighted by plan), and cap concurrency per tenant. The job queues
+reading covers fairness.</li>
+<li><strong>Database guardrails.</strong> Statement timeouts, per-tenant
+connection or concurrency limits, and query cost checks. Salesforce’s
+governor limits are the extreme version.</li>
+<li><strong>Separate pools for expensive work.</strong> Route exports,
+reports and imports to separate workers or read replicas so they can’t
+starve interactive traffic.</li>
+<li><strong>Shuffle sharding and cells.</strong> Assign each tenant to a
+small random subset of workers, or to a cell, so a poison tenant can
+only affect the few tenants that share its subset (see the cell-based
+architecture reading).</li>
+<li><strong>Detect and act.</strong> Per-tenant metrics for request
+rate, error rate, latency, database time and queue depth, with the
+ability to throttle or move a tenant quickly.</li>
+</ul>
+<h2 id="where-cross-tenant-leaks-actually-happen">7. Where cross-tenant
+leaks actually happen</h2>
+<p>Teams usually get the main database right. Leaks come from the places
+around it.</p>
+<ul>
+<li><strong>Caches.</strong> A cache key like
+<code>dashboard:summary</code> instead of
+<code>tenant:42:dashboard:summary</code> serves one tenant’s data to
+another. Every cache key for tenant data must include the tenant, and
+HTTP caches must not store tenant-specific responses as shared (see the
+HTTP caching reading on <code>Vary</code> and
+<code>private</code>).</li>
+<li><strong>Search indexes.</strong> A search query that forgets the
+tenant filter returns other tenants’ documents. Use per-tenant indexes
+or aliases with filters, or enforce the filter in a wrapper the
+application can’t bypass.</li>
+<li><strong>Background jobs and batch scripts.</strong> Code that
+iterates over “all records” and does something tenant-specific, or a job
+whose tenant context was lost in serialisation.</li>
+<li><strong>Analytics and exports.</strong> Data warehouse tables, CSV
+exports and BI dashboards often drop the isolation the application
+enforces.</li>
+<li><strong>Logs and error trackers.</strong> Logs may contain tenant
+data and are often visible to everyone in engineering, and sometimes to
+support tools shared across tenants.</li>
+<li><strong>File storage.</strong> Predictable object keys without
+tenant prefixes, or signed URLs that never expire.</li>
+<li><strong>AI features.</strong> Shared embeddings indexes, prompt
+caches or fine-tuned models trained on several tenants’ data can leak
+content across tenants unless they’re partitioned the same way as the
+database.</li>
+</ul>
+<p>A useful practice is a <strong>cross-tenant test suite</strong>:
+create two tenants with the same data shapes, run every API and job as
+tenant A, and assert that nothing from tenant B ever appears.</p>
+<h2 id="encryption-residency-and-compliance">8. Encryption, residency
+and compliance</h2>
+<ul>
+<li><strong>Per-tenant encryption keys.</strong> Envelope encryption
+with a data key per tenant (see the secrets management reading) limits
+the impact of a key compromise, and lets you offer
+<strong>bring-your-own-key</strong>, where the customer controls the key
+in their own KMS and can revoke access. Destroying a tenant’s key also
+makes their data unreadable, which helps with deletion guarantees
+(crypto-shredding, covered in the event sourcing reading).</li>
+<li><strong>Data residency.</strong> Customers may require that data
+stays in a region. That usually means regional deployments or cells,
+with the tenant directory recording each tenant’s home region.</li>
+<li><strong>Audit logs.</strong> Record who accessed which tenant’s
+data, especially support and admin access. Many customers will ask.</li>
+</ul>
+<h2 id="operating-per-tenant-metering-lifecycle-and-restore">9.
+Operating per tenant: metering, lifecycle and restore</h2>
+<p>Several operations that are trivial in a single-customer system
+become hard in a pooled one.</p>
+<ul>
+<li><strong>Metering and cost attribution.</strong> Track usage
+(requests, storage, compute time, jobs) per tenant, both for usage-based
+billing and to know which customers are profitable. In the pool this
+needs instrumentation; in the silo it falls out of cloud billing.</li>
+<li><strong>Onboarding and offboarding.</strong> Creating a tenant
+should be automated end to end. Deleting a tenant must remove data from
+every store, including caches, search, backups (eventually) and
+analytics.</li>
+<li><strong>Per-tenant export and restore.</strong> Customers will ask
+for their data, and sometimes for their data as of last Tuesday.</li>
+</ul>
+<h3 id="case-study-atlassians-april-2022-outage">Case study: Atlassian’s
+April 2022 outage</h3>
+<p>On 5 April 2022, a maintenance script intended to remove a deprecated
+app from customer sites was given <strong>site IDs instead of app
+IDs</strong>. The deletion API accepted either kind of ID without
+confirming which was meant, and in 23 minutes the script
+<strong>permanently deleted 883 sites belonging to 775
+customers</strong>. Some customers were down for up to <strong>14
+days</strong>: the first sites came back on 8 April and the last on 18
+April.</p>
+<p>The restore took so long because of multi-tenancy. Atlassian’s
+backups were fine; it restored data to five minutes before deletion for
+most customers. But each data store held data for many tenants, and the
+restore tooling was built for a single site or for whole-infrastructure
+failures, not for extracting hundreds of specific tenants from shared
+backups while every other tenant stayed live. Their first approach took
+about 48 hours per batch and required new site IDs (breaking third-party
+integrations); a second approach reused the original IDs and took about
+12 hours per site.</p>
+<p>Atlassian’s follow-up actions read like a multi-tenant operations
+checklist: make <strong>soft deletes universal</strong>, with retention
+periods and tested rollback; <strong>automate multi-site
+restoration</strong> and run disaster-recovery exercises at that scale;
+build tooling and playbooks for large incidents; and keep customer
+contact information <strong>outside</strong> the product, since affected
+customers couldn’t even log in to file tickets.</p>
+<p>The general lessons:</p>
+<ul>
+<li><strong>Destructive operations should be soft, staged and
+confirmed.</strong> APIs that delete tenant data should require an
+explicit type and confirmation, and tooling should start with a small
+batch.</li>
+<li><strong>Per-tenant restore is a feature.</strong> Design backups and
+tooling so you can restore one tenant, or a thousand, without touching
+the rest, and practise it.</li>
+<li><strong>Keep tenant data addressable.</strong> Leading every key and
+table with <code>tenant_id</code> makes extracting, moving and restoring
+one tenant possible.</li>
+</ul>
+<h2 id="choosing-and-evolving">10. Choosing and evolving</h2>
+<p>A pragmatic path for most products:</p>
+<ol type="1">
+<li><strong>Start pooled</strong>, with <code>tenant_id</code> on every
+table, leading every key and index, and enforced by RLS or a data access
+layer that can’t be bypassed.</li>
+<li><strong>Build tenant context into the framework</strong>: resolved
+from verified identity, propagated through jobs and RPCs, present in
+logs and metrics.</li>
+<li><strong>Add per-tenant limits and fair queues</strong> before your
+first large customer arrives, not after.</li>
+<li><strong>Design for moving tenants</strong>: a tenant directory,
+tooling to copy one tenant’s data elsewhere, and per-tenant export and
+restore.</li>
+<li><strong>Offer silo or dedicated tiers</strong> for customers who
+need them, running the same code and deployed by the same pipeline.</li>
+<li><strong>Test for leaks</strong> continuously with a cross-tenant
+suite, and review caches, search, jobs and analytics for tenant
+scoping.</li>
+</ol>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>A tenant is the unit of ownership and billing; isolation covers both
+security (no cross-tenant data access) and performance (no noisy
+neighbours). Authentication and authorization alone are not
+isolation.</li>
+<li>Silo gives each tenant dedicated resources, pool shares everything
+with logical isolation, bridge mixes them per layer, and tier-based
+isolation offers silo to premium or regulated customers. Most products
+pool by default.</li>
+<li>Resolve tenant context from verified identity, never from
+client-supplied IDs, and propagate it through every request, job,
+message, log and metric.</li>
+<li>In shared databases, lead keys, indexes and foreign keys with
+<code>tenant_id</code>, and enforce isolation in the database with
+Postgres RLS (watch table owners, BYPASSRLS, pooled connections and
+unset context) or with tenant-scoped credentials.</li>
+<li>Salesforce shows how far pooling can go: metadata-defined objects in
+shared flex-column tables, organisation-ID partitioning, per-tenant
+optimiser statistics and governor limits.</li>
+<li>Schema- or database-per-tenant helps isolation but complicates
+migrations at scale; sharding by tenant needs a directory, online tenant
+moves and a plan for whales.</li>
+<li>Contain noisy neighbours with per-tenant rate limits, fair job
+scheduling, database guardrails, separate pools for heavy work, and
+shuffle sharding or cells.</li>
+<li>Leaks usually happen around the database: cache keys, search, jobs,
+exports, logs, files and AI features. Test with two tenants.</li>
+<li>Plan per-tenant metering, deletion, export and restore. Atlassian’s
+2022 outage, in which 883 sites were deleted by a script and some took
+14 days to restore, shows why soft deletes and multi-tenant restore
+tooling matter.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Where in your system is the tenant determined for a request, and
+could a client influence it? Trace one request and one background job
+end to end.</li>
+<li>If you enabled Postgres row-level security on your main tables
+tomorrow, what would break? Think about the application role,
+migrations, admin tools and your connection pooler.</li>
+<li>Your largest customer runs a nightly bulk import that slows every
+other customer’s dashboards. List three fixes at different layers and
+the cost of each.</li>
+<li>Find three places outside the primary database where tenant data
+lives (caches, search, logs, exports). How is tenant scoping enforced in
+each?</li>
+<li>A support engineer accidentally deletes one customer’s workspace.
+How long would it take you to restore just that customer to an hour ago,
+without affecting anyone else? What would you need to build to make it
+under an hour?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>AWS, “SaaS Tenant Isolation Strategies: Isolating Resources in a
+Multi-Tenant Environment” whitepaper, 2020 (silo, pool, bridge,
+tier-based isolation, tenant context, token vending machine, DynamoDB
+and RLS examples).
+https://docs.aws.amazon.com/pdfs/whitepapers/latest/saas-tenant-isolation-strategies/saas-tenant-isolation-strategies.pdf</li>
+<li>AWS Well-Architected SaaS Lens, 2023, and “SaaS Storage Strategies”
+whitepaper.</li>
+<li>Salesforce Architects, “Platform Multitenant Architecture”
+(metadata-driven design, Universal Data Dictionary, MT_Data flex
+columns, pivot tables, OrgID partitioning, per-tenant optimiser
+statistics, governor limits).
+https://architect.salesforce.com/fundamentals/platform-multitenant-architecture</li>
+<li>Atlassian, “Post-Incident Review on the Atlassian April 2022
+outage”.
+https://www.atlassian.com/blog/how-we-build/post-incident-review-april-2022-outage</li>
+<li>PostgreSQL documentation, “Row Security Policies”,
+<code>CREATE POLICY</code>, and <code>SET LOCAL</code>.</li>
+<li>Notion, “Herding elephants: lessons learned from sharding Postgres
+at Notion”, 2021; Figma, “How Figma’s databases team lived to tell the
+scale”, 2024.</li>
+<li>Earlier readings on this site: authorization, rate limiting, job
+queues, cell-based architecture, connection pooling, HTTP caching,
+SQLite in production, event sourcing.</li>
+</ul>
+<p><em>Verification note: the AWS isolation models and implementation
+patterns, Salesforce’s architecture details, and the Atlassian incident
+facts and figures were checked against the linked sources today.
+Postgres RLS behaviour (owners, FORCE, BYPASSRLS, SET LOCAL with
+poolers), sharding practices and the leak and noisy-neighbour patterns
+are general practice from documentation and experience, not claims about
+any one company.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/infrastructure.html">Infrastructure</a><a class="chip" href="/topics/security.html">Security</a><a class="chip" href="/topics/databases.html">Databases</a></div>
+          <div class="daynav"><a href="/reading/clickhouse-internals.html"><div class="kicker">← Older · Dec 17</div><div class="t">ClickHouse internals: why it scans billions of rows a second</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
