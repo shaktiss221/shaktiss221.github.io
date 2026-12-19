@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TCP congestion control: from Reno and CUBIC to BBR and L4S · The Daily Commit</title>
+  <meta name="description" content="How TCP decides how fast to send, and why it matters for backend latency and throughput. Covers the 1986 congestion collapse, congestion windows, ACK clocking and the bandwidth-delay product, slow start and initial windows, AIMD and Reno, CUBIC (RFC 9438), why loss-based control causes bufferbloat and struggles on lossy or high-BDP paths, BBR&#x27;s model of bottleneck bandwidth and round-trip time with Google&#x27;s published results, BBR&#x27;s fairness problems and BBRv3, active queue management, ECN, DCTCP and L4S, congestion control in data centres and in QUIC, and the Linux settings and habits that help services.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>TCP congestion control: from Reno and CUBIC to BBR and L4S</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>16 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#why-congestion-control-exists">Why congestion control
+exists</a><a href="#the-basic-machinery">The basic machinery</a><a href="#slow-start-aimd-and-reno">Slow start, AIMD and Reno</a><a href="#cubic-the-default-almost-everywhere">CUBIC: the default
+almost everywhere</a><a href="#the-trouble-with-loss-as-a-signal">The trouble with loss as a
+signal</a><a href="#bbr-model-the-path-instead">BBR: model the path instead</a><a href="#fixing-the-network-side-aqm-ecn-and-l4s">Fixing the network
+side: AQM, ECN and L4S</a><a href="#inside-the-data-centre">Inside the data centre</a><a href="#quic-moves-congestion-control-into-user-space">QUIC moves
+congestion control into user space</a><a href="#what-backend-engineers-can-actually-do">What backend
+engineers can actually do</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 16 min left</div>
+      </nav>
+      <article class="article" data-slug="tcp-congestion-control" data-minutes="16">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/networking.html">Networking</a> · December 19, 2026 · 16 min</div>
+        <h1>TCP congestion control: from Reno and CUBIC to BBR and L4S</h1>
+        <p class="dek">How TCP decides how fast to send, and why it matters for backend latency and throughput. Covers the 1986 congestion collapse, congestion windows, ACK clocking and the bandwidth-delay product, slow start and initial windows, AIMD and Reno, CUBIC (RFC 9438), why loss-based control causes bufferbloat and struggles on lossy or high-BDP paths, BBR&#x27;s model of bottleneck bandwidth and round-trip time with Google&#x27;s published results, BBR&#x27;s fairness problems and BBRv3, active queue management, ECN, DCTCP and L4S, congestion control in data centres and in QUIC, and the Linux settings and habits that help services.</p>
+<p>Every TCP connection your services open is running a small control
+algorithm that decides how much data may be in flight at once. Nobody
+tells it the capacity of the path, which changes constantly as other
+traffic comes and goes; it has to infer that from the acknowledgements
+it gets back. That algorithm, <strong>congestion control</strong>,
+decides whether a cross-region replication stream fills a 10 Gbps link
+or crawls at a fraction of it, whether a 200 KB API response takes one
+round trip or five, and whether a busy home router adds 20 ms of delay
+or a full second. For most of the internet’s history the dominant
+algorithms treated <strong>packet loss</strong> as the signal to slow
+down. Google’s <strong>BBR</strong>, published in 2016, took a different
+approach, modelling the path’s bandwidth and delay directly, and the
+field has been rethinking its assumptions since. This reading walks
+through how congestion control works, why the main algorithms behave as
+they do, and what backend engineers can actually tune.</p>
+<h2 id="why-congestion-control-exists">1. Why congestion control
+exists</h2>
+<p>In October 1986 the early internet suffered a series of
+<strong>congestion collapses</strong>. Van Jacobson’s 1988 paper
+“Congestion Avoidance and Control” describes throughput between two
+sites a few hundred metres apart (Lawrence Berkeley Laboratory and UC
+Berkeley) falling from 32 kbps to 40 bps. Senders retransmitted lost
+packets as fast as they could, which created more congestion, which
+caused more losses. The network was busy, but almost none of the traffic
+was useful.</p>
+<p>Jacobson’s fixes, added to TCP in the late 1980s, established the
+principles still in use: a sender should keep an estimate of how much
+the network can absorb, increase it cautiously, cut it sharply when it
+detects congestion, and use returning acknowledgements to pace new
+transmissions. Every algorithm since is a variation on how to estimate
+capacity and what to treat as a congestion signal.</p>
+<h2 id="the-basic-machinery">2. The basic machinery</h2>
+<p><strong>The congestion window.</strong> A TCP sender may have at most
+<code>min(cwnd, rwnd)</code> bytes unacknowledged in flight, where
+<code>rwnd</code> is the receiver’s advertised window (flow control:
+don’t overwhelm the receiver) and <code>cwnd</code> is the
+<strong>congestion window</strong> (don’t overwhelm the network).
+Congestion control is the logic that sets <code>cwnd</code>.</p>
+<p><strong>ACK clocking.</strong> Each acknowledgement frees up window
+space, so new data is sent as ACKs arrive. If the bottleneck link can
+deliver one packet per millisecond, ACKs come back at that rate and the
+sender naturally sends at that rate. That self-clocking is why a window,
+rather than a rate, works at all.</p>
+<p><strong>The bandwidth-delay product (BDP).</strong> To keep a path
+full, the amount in flight must equal the bottleneck bandwidth times the
+round-trip time. A 1 Gbps path with a 100 ms RTT needs about 12.5 MB in
+flight. With less, the link sits idle part of each round trip; with
+more, the excess waits in a queue somewhere. Long, fat paths
+(cross-region replication, backups, large object transfers) need very
+large windows, which is why both congestion control and socket buffer
+sizes matter there.</p>
+<h2 id="slow-start-aimd-and-reno">3. Slow start, AIMD and Reno</h2>
+<h3 id="slow-start">Slow start</h3>
+<p>A new connection doesn’t know the path’s capacity. <strong>Slow
+start</strong> begins with a small window and roughly <strong>doubles it
+every round trip</strong> (one extra segment per ACK) until it sees loss
+or reaches a threshold (<code>ssthresh</code>). Despite the name, growth
+is exponential.</p>
+<p>The starting point matters a lot for short transfers. RFC 6928
+(2013), based on Google’s experiments, raised the standard
+<strong>initial window to 10 segments</strong> (about 14 KB), up from 2
+to 4. A response that fits in the initial window arrives in one round
+trip; a 200 KB response needs several round trips of slow start. That’s
+one reason <strong>connection reuse</strong> matters so much for
+latency: a warm connection already has a large window, a new one starts
+over. Linux also shrinks the window back toward the initial value after
+a connection has been idle for a while
+(<code>tcp_slow_start_after_idle</code>, on by default), which can
+surprise services with bursty traffic over long-lived connections.</p>
+<h3 id="congestion-avoidance-aimd">Congestion avoidance: AIMD</h3>
+<p>After slow start, classic TCP (Reno and its refinement NewReno) uses
+<strong>additive increase, multiplicative decrease (AIMD)</strong>:</p>
+<ul>
+<li>Each round trip without loss, increase <code>cwnd</code> by about
+<strong>one segment</strong>.</li>
+<li>On loss, <strong>halve</strong> <code>cwnd</code>.</li>
+</ul>
+<p>Chiu and Jain showed in 1989 that AIMD makes competing flows converge
+toward a fair share: flows above their share lose more when they all
+halve, and all gain equally when they increase. The window traces a
+sawtooth.</p>
+<p><strong>Fast retransmit and fast recovery</strong> handle single
+losses without stalling: three duplicate ACKs signal that one segment
+was lost while later ones arrived, so the sender retransmits immediately
+and halves the window instead of waiting for a timeout and restarting
+slow start. A full <strong>retransmission timeout (RTO)</strong> is the
+expensive case, resetting the window to one segment. Modern stacks add
+SACK (selective acknowledgements), RACK-TLP and tail loss probes to
+detect losses faster and avoid timeouts.</p>
+<h3 id="renos-limits">Reno’s limits</h3>
+<p>Adding one segment per round trip is far too slow on high-BDP paths.
+On a 10 Gbps, 100 ms path, regaining the window after one loss would
+take hours, and because growth is per round trip, flows with short RTTs
+grab bandwidth much faster than flows with long RTTs.</p>
+<h2 id="cubic-the-default-almost-everywhere">4. CUBIC: the default
+almost everywhere</h2>
+<p><strong>CUBIC</strong>, published in 2008 by Ha, Rhee and Xu and
+standardised as <strong>RFC 9438</strong> in August 2023, is the default
+congestion control in Linux, Windows and Apple’s stacks. It keeps the
+loss-based approach but changes how the window grows.</p>
+<p>After a loss, CUBIC remembers the window size where the loss happened
+(<code>W_max</code>) and cuts the window by a factor
+<code>beta_cubic = 0.7</code> (to 70%, rather than Reno’s 50%). It then
+grows the window as a <strong>cubic function of time since the
+loss</strong>: <code>W(t) = C·(t − K)³ + W_max</code>, with
+<code>C = 0.4</code> and <code>K</code> chosen so the curve reaches
+<code>W_max</code> again at time <code>K</code>.</p>
+<p>The shape is the point:</p>
+<ul>
+<li>Growth is <strong>fast</strong> while far below <code>W_max</code>,
+<strong>slows to a plateau</strong> near <code>W_max</code> (where the
+last loss happened), then <strong>accelerates</strong> again to probe
+for more capacity if no loss occurs.</li>
+<li>Because growth depends on <strong>elapsed time</strong>, not round
+trips, flows with different RTTs get more similar shares than with
+Reno.</li>
+<li>A <strong>Reno-friendly</strong> region makes CUBIC grow at least as
+fast as Reno would on short-RTT, small-BDP paths, so it isn’t worse than
+Reno where Reno does fine.</li>
+</ul>
+<p>CUBIC works well on most paths and is what your Linux servers almost
+certainly run today.</p>
+<h2 id="the-trouble-with-loss-as-a-signal">5. The trouble with loss as a
+signal</h2>
+<p>Loss-based algorithms, Reno and CUBIC alike, increase the window
+until packets drop. That has two bad consequences, both shown in the
+diagram.</p>
+<figure class="diagram"><svg viewBox="0 0 760 412" role="img" aria-label="Two charts sharing an x axis of data in flight. Round-trip time stays at the propagation delay until in-flight data reaches the bandwidth-delay product, then rises as a queue builds until the buffer overflows. Delivery rate rises until the bandwidth-delay product and then stays flat at the bottleneck bandwidth. BBR aims to operate at the bandwidth-delay product; loss-based algorithms such as CUBIC fill the buffer until packets drop" font-size="13"><defs><marker id="bb1219" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Where congestion control operates: at the knee, or at the cliff</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Sending more than the bandwidth-delay product doesn't make delivery faster. It only fills a queue and adds delay.</text>
+<rect x="300" y="70" width="260" height="280" fill="var(--cds-chart-categorical-3)" fill-opacity="0.08"></rect>
+<text x="430" y="368" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">queue building in the bottleneck buffer</text>
+<line x1="90" y1="70" x2="90" y2="194" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<line x1="90" y1="194" x2="720" y2="194" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="24" y="90" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Round-trip</text>
+<text x="24" y="104" font-size="11" font-weight="600" fill="var(--cds-text-primary)">time</text>
+<polyline points="90,172 300,172 560,84" fill="none" stroke="var(--cds-chart-categorical-2)" stroke-width="2.2"></polyline>
+<text x="100" y="164" font-size="10.5" fill="var(--cds-text-primary)">RTprop: propagation delay only</text>
+<text x="450" y="150" font-size="10.5" fill="var(--cds-text-primary)">RTT grows with queue</text>
+<line x1="90" y1="220" x2="90" y2="344" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<line x1="90" y1="344" x2="720" y2="344" stroke="var(--cds-chart-axis)" stroke-width="1" marker-end="url(#bb1219)"></line>
+<text x="24" y="240" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Delivery</text>
+<text x="24" y="254" font-size="11" font-weight="600" fill="var(--cds-text-primary)">rate</text>
+<polyline points="90,336 300,246 560,246" fill="none" stroke="var(--cds-chart-categorical-1)" stroke-width="2.2"></polyline>
+<text x="320" y="238" font-size="10.5" fill="var(--cds-text-primary)">BtlBw: bottleneck bandwidth, can't go higher</text>
+<line x1="300" y1="66" x2="300" y2="350" stroke="var(--cds-chart-categorical-5)" stroke-width="1.6" stroke-dasharray="5 3"></line>
+<line x1="560" y1="66" x2="560" y2="350" stroke="var(--cds-chart-categorical-4)" stroke-width="1.6" stroke-dasharray="5 3"></line>
+<text x="590" y="88" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Buffer full:</text>
+<text x="590" y="103" font-size="10.5" fill="var(--cds-text-primary)">packets drop. Loss-</text>
+<text x="590" y="118" font-size="10.5" fill="var(--cds-text-primary)">based CC (Reno,</text>
+<text x="590" y="133" font-size="10.5" fill="var(--cds-text-primary)">CUBIC) backs off here</text>
+<text x="590" y="270" font-size="10.5" fill="var(--cds-text-secondary)">beyond: loss</text>
+<text x="310" y="300" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">BDP = BtlBw x RTprop</text>
+<text x="310" y="315" font-size="10.5" fill="var(--cds-text-primary)">full rate, minimum delay:</text>
+<text x="310" y="330" font-size="10.5" fill="var(--cds-text-primary)">BBR tries to sit here</text>
+<text x="404" y="364" font-size="11" fill="var(--cds-text-primary)" text-anchor="middle"></text>
+<text x="720" y="362" text-anchor="end" font-size="11" fill="var(--cds-text-secondary)">data in flight</text>
+<text x="24" y="392" font-size="11.5" fill="var(--cds-text-secondary)">After the shape in Cardwell et al., "BBR: Congestion-Based Congestion Control" (ACM Queue, 2016). Deep buffers make the shaded</text>
+<text x="24" y="408" font-size="11.5" fill="var(--cds-text-secondary)">region wide, which is bufferbloat; shallow buffers make loss-based algorithms back off before the link is even full.</text>
+</svg></figure>
+<p><strong>Deep buffers: bufferbloat.</strong> Once the amount in flight
+exceeds the BDP, delivery rate can’t increase; extra packets just wait
+in the bottleneck’s queue, raising RTT. A loss-based sender keeps
+pushing until that queue overflows. Routers, cable modems and cellular
+base stations with large buffers can therefore add hundreds of
+milliseconds or even seconds of delay under load. Jim Gettys and
+Kathleen Nichols named and publicised this <strong>bufferbloat</strong>
+problem around 2011. Google’s BBR announcement gives a last-mile
+example: on a 10 Mbps, 40 ms path with a 1,000-packet buffer, CUBIC’s
+median RTT was <strong>1,090 ms</strong> versus <strong>43 ms</strong>
+for BBR.</p>
+<p><strong>Shallow buffers and random loss.</strong> On paths where
+packets are lost for reasons other than congestion (wireless links, or
+switches with small buffers that drop packets in short bursts),
+loss-based senders back off when the link isn’t actually full. On long,
+high-bandwidth paths, a small loss rate is enough to keep throughput far
+below capacity. Google’s synthetic example: on a 10 Gbps, 100 ms link
+with 1% random loss, CUBIC achieved about 3.3 Mbps while BBR achieved
+over 9,100 Mbps, a 2,700x difference. Google is clear that this
+illustrates the nature of the advantage, not its typical size.</p>
+<p>Loss-based control therefore runs at the wrong point on the curve: at
+the cliff (full buffer) when buffers are deep, and below the knee when
+losses aren’t caused by congestion.</p>
+<h2 id="bbr-model-the-path-instead">6. BBR: model the path instead</h2>
+<p><strong>BBR</strong> (Bottleneck Bandwidth and Round-trip propagation
+time), described by Neal Cardwell and colleagues at Google in ACM Queue
+in 2016, aims for the <strong>knee</strong> of the curve: as much data
+in flight as the BDP, and no more.</p>
+<p>It continuously estimates two quantities:</p>
+<ul>
+<li><strong>BtlBw</strong>, the bottleneck bandwidth: the
+<strong>maximum delivery rate</strong> measured over a recent window of
+round trips.</li>
+<li><strong>RTprop</strong>, the round-trip propagation time: the
+<strong>minimum RTT</strong> observed over a recent window (about 10
+seconds).</li>
+</ul>
+<p>Their product is the estimated BDP. BBR then <strong>paces</strong>
+packets at roughly the estimated bottleneck bandwidth, rather than
+sending bursts as ACKs arrive, and caps data in flight at a small
+multiple of the BDP.</p>
+<p>The catch is that you can’t measure both at once: seeing maximum
+bandwidth requires filling the pipe (which builds a queue and hides the
+true RTprop), and seeing minimum RTT requires draining it. BBR cycles
+through phases:</p>
+<ul>
+<li><strong>Startup</strong>: grow the sending rate exponentially, like
+slow start, until measured delivery rate stops increasing.</li>
+<li><strong>Drain</strong>: briefly send slower to empty the queue
+Startup created.</li>
+<li><strong>ProbeBW</strong>: the steady state, cycling the pacing rate
+slightly above and below the estimate (for example 1.25x then 0.75x) to
+discover newly available bandwidth and then drain any queue it
+caused.</li>
+<li><strong>ProbeRTT</strong>: if RTprop hasn’t been refreshed for about
+10 seconds, cut in-flight data to a few packets for a short period to
+measure the empty-queue RTT.</li>
+</ul>
+<h3 id="results-at-google">Results at Google</h3>
+<p>Google switched TCP traffic from google.com and YouTube to BBR and
+reported, in its 2017 announcement making BBR available on Google
+Cloud:</p>
+<ul>
+<li><strong>4% higher network throughput</strong> for YouTube on average
+globally, and <strong>more than 14%</strong> in some countries.</li>
+<li><strong>33% lower round-trip time</strong>.</li>
+<li><strong>11% higher mean time between rebuffers</strong>, because BBR
+doesn’t overreact to packet loss.</li>
+</ul>
+<p>BBR has been in the Linux kernel since version 4.9 (2016) and is used
+by many CDNs and video services.</p>
+<h3 id="bbrs-problems-and-newer-versions">BBR’s problems and newer
+versions</h3>
+<p>BBR v1 had real issues, documented by researchers and by Google
+itself:</p>
+<ul>
+<li><strong>Unfairness with CUBIC</strong>: depending on buffer depth,
+BBR flows could take far more than their share against CUBIC flows (in
+shallow buffers) or far less (in deep ones).</li>
+<li><strong>High retransmission rates</strong> in shallow buffers,
+because v1 largely ignored loss.</li>
+<li><strong>Sensitivity to RTT differences</strong> between competing
+BBR flows.</li>
+</ul>
+<p>Google’s later versions, BBRv2 and <strong>BBRv3</strong>, add loss
+and ECN as signals, bound how much loss BBR will tolerate, and adjust
+probing to coexist better with loss-based flows. BBRv3 is being
+specified in the IETF’s congestion control working group as an
+Internet-Draft (draft-ietf-ccwg-bbr), and independent studies continue
+to examine how fairly it shares links with CUBIC. In practice, BBR is
+most attractive on <strong>senders you control serving many clients over
+the internet</strong> (CDNs, video, downloads, APIs to mobile clients)
+and for <strong>long, lossy paths</strong>.</p>
+<h2 id="fixing-the-network-side-aqm-ecn-and-l4s">7. Fixing the network
+side: AQM, ECN and L4S</h2>
+<p>Congestion control isn’t only an end-host problem. Routers and
+switches can help.</p>
+<p><strong>Active queue management (AQM)</strong> drops or marks packets
+<strong>before</strong> buffers fill, keeping queues short.
+<strong>CoDel</strong> (RFC 8289) watches how long packets sit in the
+queue and starts dropping when that delay stays above a small target (5
+ms by default) for a while. <strong>FQ-CoDel</strong> (RFC 8290) adds
+fair queuing across flows, so one bulk upload can’t add latency to a
+video call. FQ-CoDel is the default queueing discipline in many Linux
+distributions and in some home routers, and it is one of the most
+effective fixes for bufferbloat.</p>
+<p><strong>Explicit Congestion Notification (ECN)</strong> (RFC 3168)
+lets a router <strong>mark</strong> packets instead of dropping them;
+the receiver echoes the mark and the sender slows down as if a loss had
+occurred, but without losing data or waiting for a retransmission.</p>
+<p><strong>DCTCP</strong> (RFC 8257), designed for data centres, uses
+ECN more precisely: switches mark packets once a queue exceeds a small
+threshold, and senders reduce their window <strong>in proportion to the
+fraction of marked packets</strong>, rather than halving. Queues stay
+very short while throughput stays high. It’s widely used inside data
+centres, where operators control both switches and hosts.</p>
+<p><strong>L4S</strong> (Low Latency, Low Loss, Scalable throughput; RFC
+9330 to 9332, 2023) brings the DCTCP idea to the internet: a separate
+queue with very shallow ECN marking for “scalable” congestion controls
+(such as TCP Prague), alongside a classic queue for everything else, so
+both can share a link with consistently low delay for L4S traffic.
+Deployment has started with some cable and mobile operators and in
+Apple’s platforms; whether it becomes widespread is still open.</p>
+<h2 id="inside-the-data-centre">8. Inside the data centre</h2>
+<p>Data centre networks have very short RTTs (tens of microseconds),
+very high bandwidth and shallow switch buffers, and they suffer
+<strong>incast</strong>: one request fans out to many servers whose
+replies arrive at the same switch port at once, overflowing its buffer
+(the memcache and caching readings describe this pattern). Loss-based
+TCP with RTOs measured in milliseconds is a poor fit; a single timeout
+can cost hundreds of times the RTT.</p>
+<p>Common responses:</p>
+<ul>
+<li><strong>DCTCP</strong> and similar ECN-based schemes to keep queues
+short.</li>
+<li><strong>Delay-based</strong> algorithms using precise hardware
+timestamps. Google has described such systems (for example Swift) for
+its internal networks.</li>
+<li>Application-level mitigations: limiting fan-out, adding small random
+delays to responses, and request hedging with care (see the resilience
+patterns reading).</li>
+<li>Lower minimum RTOs on internal traffic.</li>
+</ul>
+<h2 id="quic-moves-congestion-control-into-user-space">9. QUIC moves
+congestion control into user space</h2>
+<p>QUIC (see the HTTP/2 and HTTP/3 reading) runs over UDP and implements
+congestion control in the application or library rather than the kernel.
+RFC 9002 specifies a NewReno-style algorithm as the baseline, but
+implementations commonly use CUBIC or BBR. This has two effects:
+algorithms can be updated with a library release rather than a kernel
+upgrade, and different applications on the same host can use different
+algorithms. It also makes each QUIC implementation’s congestion control
+quality a real differentiator, since there’s no shared, battle-tested
+kernel implementation underneath.</p>
+<h2 id="what-backend-engineers-can-actually-do">10. What backend
+engineers can actually do</h2>
+<p>Most of the time the defaults are fine. When they aren’t, these are
+the levers.</p>
+<p><strong>Know what you’re running.</strong> On Linux,
+<code>sysctl net.ipv4.tcp_congestion_control</code> shows the default
+(usually <code>cubic</code>), and <code>ss -ti</code> shows
+per-connection details: algorithm, <code>cwnd</code>, RTT,
+retransmissions and delivery rate. It’s the first tool to reach for when
+a transfer is slower than the link.</p>
+<p><strong>Consider BBR for internet-facing senders.</strong> Serving
+large responses or media to clients over the internet, especially mobile
+or long-distance, is where BBR helps most. Enable it with
+<code>net.ipv4.tcp_congestion_control=bbr</code> and use the
+<strong><code>fq</code></strong> queueing discipline
+(<code>net.core.default_qdisc=fq</code>), which provides efficient
+pacing (recent kernels can pace without it, but <code>fq</code> is the
+usual recommendation). Measure before and after: throughput, latency
+percentiles, retransmission rate. Inside a data centre, stick with what
+your network team recommends, often CUBIC or DCTCP.</p>
+<p><strong>Reuse connections.</strong> Every new connection pays for the
+handshake (plus TLS) and starts slow start from 10 segments. Connection
+pooling, HTTP/2 or HTTP/3 multiplexing, and keep-alive matter more for
+latency than most tuning. For long-lived connections with idle gaps,
+consider disabling <code>tcp_slow_start_after_idle</code> so a warm
+connection stays warm.</p>
+<p><strong>Size buffers for the BDP.</strong> For cross-region bulk
+transfers, make sure the maximum socket buffer sizes
+(<code>net.ipv4.tcp_rmem</code>, <code>tcp_wmem</code>,
+<code>net.core.rmem_max</code>, <code>wmem_max</code>) allow windows of
+at least the path’s BDP. Linux autotunes buffers, but only up to those
+maxima. A 1 Gbps transfer over 150 ms needs about 19 MB.</p>
+<p><strong>Watch for Nagle and delayed ACKs.</strong> Nagle’s algorithm
+holds back small writes until outstanding data is acknowledged, and
+receivers often delay ACKs by up to tens of milliseconds hoping to
+piggyback them. Together they can add a fixed delay to request/response
+protocols that write in small pieces. Setting <code>TCP_NODELAY</code>
+(most RPC frameworks and HTTP clients do) and writing complete messages
+in one call avoids it.</p>
+<p><strong>Don’t fight the network with parallel connections.</strong>
+Opening many parallel connections to go faster grabs a bigger share at
+others’ expense and multiplies slow-start bursts. Prefer one well-tuned
+connection (or the protocol’s multiplexing) unless you’ve measured a
+real benefit.</p>
+<p><strong>Remember queues are everywhere.</strong> The same lesson as
+the diagram applies in your own systems: once you’re at capacity, adding
+more work in flight only adds latency. That’s the logic behind
+concurrency limits and load shedding in the resilience reading, and some
+adaptive concurrency limiters borrow directly from TCP congestion
+control ideas.</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>Congestion control sets how much data a TCP sender keeps in flight.
+It was added after the 1986 congestion collapses, when useful throughput
+fell by roughly a thousand times.</li>
+<li>The window must match the bandwidth-delay product to fill a path;
+ACKs clock new transmissions. Slow start doubles the window each RTT
+from an initial 10 segments (RFC 6928), so short transfers and new
+connections are latency-bound, and connection reuse matters.</li>
+<li>Reno’s AIMD (add one segment per RTT, halve on loss) converges to
+fairness but is far too slow on high-BDP paths and favours short-RTT
+flows.</li>
+<li>CUBIC (RFC 9438, August 2023; default in Linux, Windows and Apple
+stacks) grows the window as a cubic function of time since the last
+loss, cuts it to 70% on loss, and plateaus near the last loss
+point.</li>
+<li>Loss-based control fills buffers until they overflow, which causes
+bufferbloat with deep buffers (Google measured 1,090 ms median RTT for
+CUBIC versus 43 ms for BBR in one test) and underuses lossy or
+shallow-buffered paths.</li>
+<li>BBR models bottleneck bandwidth (maximum delivery rate) and
+propagation RTT (minimum RTT), paces at the estimated bandwidth and
+probes in cycles. Google reported 4% more YouTube throughput globally
+(over 14% in some countries), 33% lower RTT and 11% longer time between
+rebuffers. BBRv1 had fairness and retransmission problems; BBRv3 adds
+loss and ECN signals and is an IETF draft.</li>
+<li>Networks help with AQM (CoDel, FQ-CoDel), ECN, DCTCP in data centres
+and L4S on the internet. QUIC puts congestion control in user
+space.</li>
+<li>Practical levers: check with <code>ss -ti</code>, consider BBR with
+<code>fq</code> for internet-facing senders, reuse connections, size
+buffers to the BDP, set <code>TCP_NODELAY</code>, and avoid
+parallel-connection tricks.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Your nightly cross-region backup uses 2 Gbps of a 10 Gbps link with
+a 120 ms RTT. What would you check first, and which numbers from
+<code>ss -ti</code> would tell you whether congestion control, buffer
+sizes or the application is the limit?</li>
+<li>Why does a 300 KB API response over a brand-new HTTPS connection
+take several round trips even on a fast link? What could you change in
+the client, server or protocol to reduce that?</li>
+<li>You’re considering switching your CDN-facing servers from CUBIC to
+BBR. What would you measure in an A/B test, and what risks would you
+watch for?</li>
+<li>How is a service’s concurrency limit like a congestion window? Which
+ideas from TCP (slow start, AIMD, delay as a signal) would you borrow
+for an adaptive limiter in front of a database?</li>
+<li>Video calls on your office network become choppy whenever someone
+uploads a large file. Where is the queue, and what would fix it?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Van Jacobson, “Congestion Avoidance and Control”, ACM SIGCOMM
+1988.</li>
+<li>RFC 9438, “CUBIC for Fast and Long-Distance Networks”, August 2023
+(C = 0.4, beta_cubic = 0.7, Reno-friendly region, default status).
+https://www.rfc-editor.org/rfc/rfc9438.html</li>
+<li>Neal Cardwell, Yuchung Cheng, C. Stephen Gunn, Soheil Hassas
+Yeganeh, Van Jacobson, “BBR: Congestion-Based Congestion Control”, ACM
+Queue, 2016.</li>
+<li>Google Cloud blog, “TCP BBR congestion control comes to GCP – your
+Internet just got faster”, July 2017 (YouTube results and
+microbenchmarks).
+https://cloud.google.com/blog/products/networking/tcp-bbr-congestion-control-comes-to-gcp-your-internet-just-got-faster</li>
+<li>IETF CCWG, draft-ietf-ccwg-bbr (BBRv3), 2025.
+https://datatracker.ietf.org/doc/draft-ietf-ccwg-bbr/</li>
+<li>RFC 5681 (TCP congestion control), RFC 6928 (initial window 10), RFC
+3168 (ECN), RFC 8257 (DCTCP), RFC 8289 (CoDel), RFC 8290 (FQ-CoDel), RFC
+9002 (QUIC loss detection and congestion control), RFC 9330 to 9332
+(L4S).</li>
+<li>Dah-Ming Chiu and Raj Jain, “Analysis of the Increase and Decrease
+Algorithms for Congestion Avoidance in Computer Networks”, 1989.</li>
+<li>Jim Gettys and Kathleen Nichols, “Bufferbloat: Dark Buffers in the
+Internet”, ACM Queue, 2011.</li>
+<li>Sangtae Ha, Injong Rhee, Lisong Xu, “CUBIC: A New TCP-Friendly
+High-Speed TCP Variant”, ACM SIGOPS Operating Systems Review, 2008.</li>
+</ul>
+<p><em>Verification note: CUBIC’s RFC details and default status,
+Google’s BBR deployment results and microbenchmarks, and the existence
+and status of the BBRv3 IETF draft were checked against the linked
+sources today. Jacobson’s 1986 collapse figures, BBR’s internal phases
+and gains, the RFC numbers for initial window, ECN, DCTCP, CoDel,
+FQ-CoDel, QUIC and L4S, BBRv1’s documented problems and the Linux
+settings are from memory of the papers and documentation. Check your
+kernel version’s documentation before changing settings.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/networking.html">Networking</a><a class="chip" href="/topics/infrastructure.html">Infrastructure</a></div>
+          <div class="daynav"><a href="/reading/multi-tenant-saas.html"><div class="kicker">← Older · Dec 18</div><div class="t">Multi-tenant SaaS: isolating customers who share everything</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>

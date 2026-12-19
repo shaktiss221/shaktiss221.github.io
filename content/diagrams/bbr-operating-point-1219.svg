@@ -1,0 +1,33 @@
+<svg viewBox="0 0 760 412" role="img" aria-label="Two charts sharing an x axis of data in flight. Round-trip time stays at the propagation delay until in-flight data reaches the bandwidth-delay product, then rises as a queue builds until the buffer overflows. Delivery rate rises until the bandwidth-delay product and then stays flat at the bottleneck bandwidth. BBR aims to operate at the bandwidth-delay product; loss-based algorithms such as CUBIC fill the buffer until packets drop" font-size="13"><defs><marker id="bb1219" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Where congestion control operates: at the knee, or at the cliff</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Sending more than the bandwidth-delay product doesn't make delivery faster. It only fills a queue and adds delay.</text>
+<rect x="300" y="70" width="260" height="280" fill="var(--cds-chart-categorical-3)" fill-opacity="0.08"></rect>
+<text x="430" y="368" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">queue building in the bottleneck buffer</text>
+<line x1="90" y1="70" x2="90" y2="194" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<line x1="90" y1="194" x2="720" y2="194" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="24" y="90" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Round-trip</text>
+<text x="24" y="104" font-size="11" font-weight="600" fill="var(--cds-text-primary)">time</text>
+<polyline points="90,172 300,172 560,84" fill="none" stroke="var(--cds-chart-categorical-2)" stroke-width="2.2"></polyline>
+<text x="100" y="164" font-size="10.5" fill="var(--cds-text-primary)">RTprop: propagation delay only</text>
+<text x="450" y="150" font-size="10.5" fill="var(--cds-text-primary)">RTT grows with queue</text>
+<line x1="90" y1="220" x2="90" y2="344" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<line x1="90" y1="344" x2="720" y2="344" stroke="var(--cds-chart-axis)" stroke-width="1" marker-end="url(#bb1219)"></line>
+<text x="24" y="240" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Delivery</text>
+<text x="24" y="254" font-size="11" font-weight="600" fill="var(--cds-text-primary)">rate</text>
+<polyline points="90,336 300,246 560,246" fill="none" stroke="var(--cds-chart-categorical-1)" stroke-width="2.2"></polyline>
+<text x="320" y="238" font-size="10.5" fill="var(--cds-text-primary)">BtlBw: bottleneck bandwidth, can't go higher</text>
+<line x1="300" y1="66" x2="300" y2="350" stroke="var(--cds-chart-categorical-5)" stroke-width="1.6" stroke-dasharray="5 3"></line>
+<line x1="560" y1="66" x2="560" y2="350" stroke="var(--cds-chart-categorical-4)" stroke-width="1.6" stroke-dasharray="5 3"></line>
+<text x="590" y="88" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Buffer full:</text>
+<text x="590" y="103" font-size="10.5" fill="var(--cds-text-primary)">packets drop. Loss-</text>
+<text x="590" y="118" font-size="10.5" fill="var(--cds-text-primary)">based CC (Reno,</text>
+<text x="590" y="133" font-size="10.5" fill="var(--cds-text-primary)">CUBIC) backs off here</text>
+<text x="590" y="270" font-size="10.5" fill="var(--cds-text-secondary)">beyond: loss</text>
+<text x="310" y="300" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">BDP = BtlBw x RTprop</text>
+<text x="310" y="315" font-size="10.5" fill="var(--cds-text-primary)">full rate, minimum delay:</text>
+<text x="310" y="330" font-size="10.5" fill="var(--cds-text-primary)">BBR tries to sit here</text>
+<text x="404" y="364" font-size="11" fill="var(--cds-text-primary)" text-anchor="middle"></text>
+<text x="720" y="362" text-anchor="end" font-size="11" fill="var(--cds-text-secondary)">data in flight</text>
+<text x="24" y="392" font-size="11.5" fill="var(--cds-text-secondary)">After the shape in Cardwell et al., "BBR: Congestion-Based Congestion Control" (ACM Queue, 2016). Deep buffers make the shaded</text>
+<text x="24" y="408" font-size="11.5" fill="var(--cds-text-secondary)">region wide, which is bufferbloat; shallow buffers make loss-based algorithms back off before the link is even full.</text>
+</svg>
