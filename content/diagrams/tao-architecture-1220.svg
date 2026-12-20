@@ -1,0 +1,56 @@
+<svg viewBox="0 0 760 384" role="img" aria-label="TAO architecture across two regions. In each region web servers read from follower cache tiers, followers send misses and writes to a leader cache tier, and the leader talks to the MySQL shard. In a replica region the leader forwards writes to the master region leader, MySQL replicates from master to replica, and leaders send invalidations back to followers" font-size="13"><defs><marker id="ta1220" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">TAO: a graph-aware cache in front of sharded MySQL, in every region</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Followers absorb reads, one leader per shard owns database access, and only the master region accepts writes to MySQL.</text>
+<rect x="24" y="64" width="336" height="250" rx="10" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.5" stroke-width="1"></rect>
+<text x="36" y="82" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Master region</text>
+<rect x="92" y="90" width="200" height="30" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="192.0" y="109.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Web servers</text>
+<rect x="52" y="138" width="130" height="40" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="117.0" y="156.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Follower tier</text>
+<text x="117.0" y="171.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">LRU, serves reads</text>
+<rect x="202" y="138" width="130" height="40" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="267.0" y="156.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Follower tier</text>
+<text x="267.0" y="171.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">another cluster</text>
+<rect x="92" y="198" width="200" height="40" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="192.0" y="216.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Leader tier</text>
+<text x="192.0" y="231.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">one leader per shard</text>
+<rect x="92" y="258" width="200" height="40" rx="7" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="192.0" y="282.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">MySQL shards (master)</text>
+<line x1="164" y1="122" x2="117" y2="136" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ta1220)"></line>
+<line x1="220" y1="122" x2="267" y2="136" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ta1220)"></line>
+<line x1="117" y1="180" x2="174" y2="196" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ta1220)"></line>
+<line x1="267" y1="180" x2="214" y2="196" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ta1220)"></line>
+<line x1="192" y1="240" x2="192" y2="256" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ta1220)"></line>
+<path d="M296,218 L346,218 L346,158 L334,158" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#ta1220)"></path>
+<text x="350" y="196" font-size="9.5" fill="var(--cds-text-secondary)" transform="rotate(-90 350 196)">invalidate</text>
+<rect x="400" y="64" width="336" height="250" rx="10" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.5" stroke-width="1"></rect>
+<text x="412" y="82" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Replica region</text>
+<rect x="468" y="90" width="200" height="30" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="568.0" y="109.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Web servers</text>
+<rect x="428" y="138" width="130" height="40" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="493.0" y="156.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Follower tier</text>
+<text x="493.0" y="171.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">LRU, serves reads</text>
+<rect x="578" y="138" width="130" height="40" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="643.0" y="156.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Follower tier</text>
+<text x="643.0" y="171.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">another cluster</text>
+<rect x="468" y="198" width="200" height="40" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="568.0" y="216.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Leader tier</text>
+<text x="568.0" y="231.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">one leader per shard</text>
+<rect x="468" y="258" width="200" height="40" rx="7" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="568.0" y="282.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">MySQL shards (replica)</text>
+<line x1="540" y1="122" x2="493" y2="136" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ta1220)"></line>
+<line x1="596" y1="122" x2="643" y2="136" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ta1220)"></line>
+<line x1="493" y1="180" x2="550" y2="196" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ta1220)"></line>
+<line x1="643" y1="180" x2="590" y2="196" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ta1220)"></line>
+<line x1="568" y1="240" x2="568" y2="256" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ta1220)"></line>
+<path d="M672,218 L722,218 L722,158 L710,158" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#ta1220)"></path>
+<text x="726" y="196" font-size="9.5" fill="var(--cds-text-secondary)" transform="rotate(-90 726 196)">invalidate</text>
+<line x1="468" y1="218" x2="294" y2="218" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ta1220)"></line>
+<text x="381" y="210" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">writes</text>
+<text x="381" y="233" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">forwarded</text>
+<line x1="294" y1="284" x2="466" y2="284" stroke="var(--cds-chart-axis)" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#ta1220)"></line>
+<text x="381" y="300" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">replication</text>
+<text x="24" y="340" font-size="11.5" fill="var(--cds-text-secondary)">From the 2013 paper: over a billion reads and millions of writes per second; 99.8% of requests are reads; 96.4% read hit rate;</text>
+<text x="24" y="358" font-size="11.5" fill="var(--cds-text-secondary)">replication lag under 1 s 85% of the time. Writes from a replica region pay the round trip to the master region.</text>
+<text x="24" y="376" font-size="11.5" fill="var(--cds-text-secondary)">Only one leader per shard per tier fetches from MySQL, so cache misses are coordinated in one place instead of by every client.</text>
+</svg>
