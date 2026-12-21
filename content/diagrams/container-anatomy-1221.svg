@@ -1,0 +1,50 @@
+<svg viewBox="0 0 760 420" role="img" aria-label="Left: the container runtime stack, from docker or kubelet through containerd and a shim to runc, which calls the Linux kernel and then exits. Right: what runc sets up around one ordinary process: namespaces for its view, cgroups for its budget, an overlay root filesystem built from read-only image layers and a writable layer, and security filters (capabilities, seccomp, LSM). All of it runs on the one shared host kernel." font-size="13"><defs><marker id="ct1221" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">A container is an ordinary process with a restricted view, a budget and filters</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">The runtime stack only configures the kernel; once the process starts, the kernel enforces everything.</text>
+<text x="24" y="78" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Runtime stack</text>
+<rect x="24" y="88" width="210" height="40" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="129.0" y="105.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">docker CLI / kubelet</text>
+<text x="129.0" y="120.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">API calls, CRI over gRPC</text>
+<line x1="129" y1="128" x2="129" y2="142" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ct1221)"></line>
+<rect x="24" y="144" width="210" height="40" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="129.0" y="161.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">containerd / CRI-O</text>
+<text x="129.0" y="176.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">images, snapshots, lifecycle</text>
+<line x1="129" y1="184" x2="129" y2="198" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ct1221)"></line>
+<rect x="24" y="200" width="210" height="40" rx="7" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="129.0" y="217.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">containerd-shim</text>
+<text x="129.0" y="232.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">one per container, holds stdio</text>
+<line x1="129" y1="240" x2="129" y2="254" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ct1221)"></line>
+<rect x="24" y="256" width="210" height="40" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="129.0" y="273.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">runc (OCI runtime)</text>
+<text x="129.0" y="288.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">sets up, execs, then exits</text>
+<line x1="234" y1="280" x2="300" y2="280" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ct1221)"></line>
+<text x="240" y="272" font-size="10" fill="var(--cds-text-secondary)">clone, mount</text>
+<text x="240" y="296" font-size="10" fill="var(--cds-text-secondary)">cgroup writes</text>
+<rect x="300" y="64" width="436" height="276" rx="10" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.5" stroke-width="1"></rect>
+<text x="312" y="82" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">What runc sets up around one process</text>
+<rect x="318" y="94" width="196" height="96" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="416.0" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Namespaces: its view</text>
+<text x="416" y="138" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">pid, mount, net, uts, ipc</text>
+<text x="416" y="153" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">user (uid 0 inside = 100000 out)</text>
+<text x="416" y="168" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">cgroup, time</text>
+<rect x="522" y="94" width="196" height="96" rx="7" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="620.0" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">cgroups v2: its budget</text>
+<text x="620" y="138" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">cpu.max, cpu.weight</text>
+<text x="620" y="153" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">memory.max, memory.high</text>
+<text x="620" y="168" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">pids.max, io.max, PSI</text>
+<rect x="448" y="200" width="140" height="34" rx="17" fill="var(--cds-chart-categorical-1)" fill-opacity="0.3" stroke="var(--cds-chart-categorical-1)" stroke-width="1.6"></rect>
+<text x="518" y="221" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">your process (PID 1)</text>
+<rect x="318" y="244" width="196" height="84" rx="7" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="416.0" y="266" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Root filesystem</text>
+<text x="416" y="286" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">overlayfs: writable upper layer</text>
+<text x="416" y="300" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">over read-only image layers</text>
+<text x="416" y="314" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">pivot_root, masked /proc</text>
+<rect x="522" y="244" width="196" height="84" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="620.0" y="266" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Security filters</text>
+<text x="620" y="286" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">capabilities (14 of 41 kept)</text>
+<text x="620" y="300" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">seccomp syscall allowlist</text>
+<text x="620" y="314" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">AppArmor / SELinux, no_new_privs</text>
+<rect x="24" y="356" width="712" height="40" rx="8" fill="var(--cds-chart-axis)" fill-opacity="0.12" stroke="var(--cds-chart-axis)" stroke-width="1.2"></rect>
+<text x="380" y="374" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">One shared Linux kernel</text>
+<text x="380" y="389" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">every container on the host makes syscalls into it; a kernel bug is a bug in every container's isolation</text>
+</svg>

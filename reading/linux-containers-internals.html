@@ -1,0 +1,773 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Containers under the hood: namespaces, cgroups, overlayfs and runc · The Daily Commit</title>
+  <meta name="description" content="What a Linux container actually is once you strip away Docker and Kubernetes. Covers the idea that a container is just a configured process, the eight namespace types and what each hides, user namespaces and rootless containers, cgroups v2 and how CPU and memory limits really behave (CFS throttling, memory.high versus memory.max, OOM kills, PSI), images as content-addressed layers and how overlayfs stacks them, the runtime stack from the docker CLI and kubelet through containerd, the shim and runc, the security filters (capabilities, seccomp, LSMs), the PID 1 problem, real escapes such as CVE-2019-5736 and Leaky Vessels, and when to reach for gVisor, Kata or Firecracker instead.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Containers under the hood: namespaces, cgroups, overlayfs and runc</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>22 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#a-container-is-a-process-configured">A container is a
+process, configured</a><a href="#namespaces-what-the-process-can-see">Namespaces: what the
+process can see</a><a href="#user-namespaces-and-rootless-containers">User namespaces and
+rootless containers</a><a href="#cgroups-what-the-process-may-use">cgroups: what the process
+may use</a><a href="#how-limits-actually-behave">How limits actually behave</a><a href="#images-and-the-root-filesystem">Images and the root
+filesystem</a><a href="#the-runtime-stack-and-pid-1">The runtime stack, and PID
+1</a><a href="#the-security-model-and-where-it-has-broken">The security
+model, and where it has broken</a><a href="#stronger-boundaries-gvisor-kata-and-firecracker">Stronger
+boundaries: gVisor, Kata and Firecracker</a><a href="#a-practical-checklist">A practical checklist</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 22 min left</div>
+      </nav>
+      <article class="article" data-slug="linux-containers-internals" data-minutes="22">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/infrastructure.html">Infrastructure</a> · December 21, 2026 · 22 min</div>
+        <h1>Containers under the hood: namespaces, cgroups, overlayfs and runc</h1>
+        <p class="dek">What a Linux container actually is once you strip away Docker and Kubernetes. Covers the idea that a container is just a configured process, the eight namespace types and what each hides, user namespaces and rootless containers, cgroups v2 and how CPU and memory limits really behave (CFS throttling, memory.high versus memory.max, OOM kills, PSI), images as content-addressed layers and how overlayfs stacks them, the runtime stack from the docker CLI and kubelet through containerd, the shim and runc, the security filters (capabilities, seccomp, LSMs), the PID 1 problem, real escapes such as CVE-2019-5736 and Leaky Vessels, and when to reach for gVisor, Kata or Firecracker instead.</p>
+<p>There is no <code>container</code> object in the Linux kernel. No
+system call creates one, no table lists them, and <code>ps</code> on the
+host shows every containerised process as an ordinary process. A
+container is a <strong>convention</strong>: a normal process that has
+been started with a restricted view of the system (namespaces), a
+resource budget (cgroups), a different root filesystem (usually
+overlayfs over image layers), and a set of filters on what it may ask
+the kernel to do (capabilities, seccomp, AppArmor or SELinux). Docker,
+containerd, runc and Kubernetes are tools that set those things up
+consistently. Once you see it this way, a lot of production behaviour
+stops being mysterious: why a pod gets throttled at 40% average CPU, why
+<code>docker stop</code> takes ten seconds, why a JVM used to ignore its
+memory limit, and why “containers are not a security boundary” is said
+so often and is only half true. This reading builds a container from the
+kernel up, then looks at where the abstraction leaks.</p>
+<figure class="diagram"><svg viewBox="0 0 760 420" role="img" aria-label="Left: the container runtime stack, from docker or kubelet through containerd and a shim to runc, which calls the Linux kernel and then exits. Right: what runc sets up around one ordinary process: namespaces for its view, cgroups for its budget, an overlay root filesystem built from read-only image layers and a writable layer, and security filters (capabilities, seccomp, LSM). All of it runs on the one shared host kernel." font-size="13"><defs><marker id="ct1221" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">A container is an ordinary process with a restricted view, a budget and filters</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">The runtime stack only configures the kernel; once the process starts, the kernel enforces everything.</text>
+<text x="24" y="78" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Runtime stack</text>
+<rect x="24" y="88" width="210" height="40" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="129.0" y="105.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">docker CLI / kubelet</text>
+<text x="129.0" y="120.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">API calls, CRI over gRPC</text>
+<line x1="129" y1="128" x2="129" y2="142" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ct1221)"></line>
+<rect x="24" y="144" width="210" height="40" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="129.0" y="161.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">containerd / CRI-O</text>
+<text x="129.0" y="176.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">images, snapshots, lifecycle</text>
+<line x1="129" y1="184" x2="129" y2="198" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ct1221)"></line>
+<rect x="24" y="200" width="210" height="40" rx="7" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="129.0" y="217.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">containerd-shim</text>
+<text x="129.0" y="232.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">one per container, holds stdio</text>
+<line x1="129" y1="240" x2="129" y2="254" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ct1221)"></line>
+<rect x="24" y="256" width="210" height="40" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="129.0" y="273.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">runc (OCI runtime)</text>
+<text x="129.0" y="288.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">sets up, execs, then exits</text>
+<line x1="234" y1="280" x2="300" y2="280" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#ct1221)"></line>
+<text x="240" y="272" font-size="10" fill="var(--cds-text-secondary)">clone, mount</text>
+<text x="240" y="296" font-size="10" fill="var(--cds-text-secondary)">cgroup writes</text>
+<rect x="300" y="64" width="436" height="276" rx="10" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.5" stroke-width="1"></rect>
+<text x="312" y="82" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">What runc sets up around one process</text>
+<rect x="318" y="94" width="196" height="96" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="416.0" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Namespaces: its view</text>
+<text x="416" y="138" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">pid, mount, net, uts, ipc</text>
+<text x="416" y="153" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">user (uid 0 inside = 100000 out)</text>
+<text x="416" y="168" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">cgroup, time</text>
+<rect x="522" y="94" width="196" height="96" rx="7" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="620.0" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">cgroups v2: its budget</text>
+<text x="620" y="138" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">cpu.max, cpu.weight</text>
+<text x="620" y="153" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">memory.max, memory.high</text>
+<text x="620" y="168" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">pids.max, io.max, PSI</text>
+<rect x="448" y="200" width="140" height="34" rx="17" fill="var(--cds-chart-categorical-1)" fill-opacity="0.3" stroke="var(--cds-chart-categorical-1)" stroke-width="1.6"></rect>
+<text x="518" y="221" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">your process (PID 1)</text>
+<rect x="318" y="244" width="196" height="84" rx="7" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="416.0" y="266" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Root filesystem</text>
+<text x="416" y="286" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">overlayfs: writable upper layer</text>
+<text x="416" y="300" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">over read-only image layers</text>
+<text x="416" y="314" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">pivot_root, masked /proc</text>
+<rect x="522" y="244" width="196" height="84" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="620.0" y="266" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Security filters</text>
+<text x="620" y="286" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">capabilities (14 of 41 kept)</text>
+<text x="620" y="300" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">seccomp syscall allowlist</text>
+<text x="620" y="314" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">AppArmor / SELinux, no_new_privs</text>
+<rect x="24" y="356" width="712" height="40" rx="8" fill="var(--cds-chart-axis)" fill-opacity="0.12" stroke="var(--cds-chart-axis)" stroke-width="1.2"></rect>
+<text x="380" y="374" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">One shared Linux kernel</text>
+<text x="380" y="389" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">every container on the host makes syscalls into it; a kernel bug is a bug in every container's isolation</text>
+</svg></figure>
+<h2 id="a-container-is-a-process-configured">1. A container is a
+process, configured</h2>
+<p>Start with something you can run on any Linux machine:</p>
+<pre><code>sudo unshare --pid --fork --mount-proc --uts --net bash
+hostname demo; ps aux; ip link</code></pre>
+<p>The shell you get thinks it is PID 1, sees only itself in
+<code>ps</code>, can change the hostname without affecting the host, and
+has a network stack with only a loopback interface that is down. Nothing
+was virtualised. <code>unshare</code> called the
+<code>unshare</code>/<code>clone</code> system calls with flags asking
+the kernel to give this process new <strong>namespaces</strong>. From
+the host, <code>ps</code> shows the same bash with an ordinary host
+PID.</p>
+<p>Add three more ingredients and you have what Docker calls a
+container:</p>
+<ol type="1">
+<li><strong>A cgroup</strong> so the process tree can only use so much
+CPU, memory, I/O and so many PIDs.</li>
+<li><strong>A root filesystem</strong> of its own, built from an image
+and swapped in with <code>pivot_root</code>.</li>
+<li><strong>Privilege reduction</strong>: drop most capabilities,
+install a seccomp filter, apply an LSM profile, set
+<code>no_new_privs</code>.</li>
+</ol>
+<p>The <strong>Open Container Initiative (OCI)</strong> runtime
+specification, which reached 1.0 in 2017, writes exactly this down as a
+<code>config.json</code>: which namespaces to create or join, which
+mounts to make, the cgroup limits, the capability sets, the seccomp
+profile, the user to run as and the command. A runtime such as
+<strong>runc</strong> reads that file and a root filesystem directory (a
+“bundle”), makes the system calls, and execs your program. That’s the
+whole trick. Everything else in the stack exists to produce bundles and
+manage their lifecycle.</p>
+<p>Two consequences follow straight away:</p>
+<ul>
+<li><strong>Containers share the host kernel.</strong> There is one
+kernel, one scheduler, one page cache, one TCP stack implementation, one
+set of kernel bugs. Isolation is only as strong as the kernel’s
+enforcement of namespaces and cgroups, and as narrow as the system call
+interface you leave open.</li>
+<li><strong>Container startup is process startup.</strong> There is no
+guest OS to boot, which is why a container starts in milliseconds and
+why you can run hundreds per host. The cost of isolation is paid in
+configuration, not in hardware emulation.</li>
+</ul>
+<h2 id="namespaces-what-the-process-can-see">2. Namespaces: what the
+process can see</h2>
+<p>A namespace wraps a global kernel resource so that processes inside
+it see their own instance. Linux has eight types today, added over about
+eighteen years:</p>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Namespace</th>
+<th>Flag</th>
+<th>Isolates</th>
+<th>Since</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Mount</td>
+<td><code>CLONE_NEWNS</code></td>
+<td>the mount table, so the process can have its own <code>/</code></td>
+<td>2002 (2.4.19), the first</td>
+</tr>
+<tr class="even">
+<td>UTS</td>
+<td><code>CLONE_NEWUTS</code></td>
+<td>hostname and NIS domain name</td>
+<td>2006</td>
+</tr>
+<tr class="odd">
+<td>IPC</td>
+<td><code>CLONE_NEWIPC</code></td>
+<td>System V IPC and POSIX message queues</td>
+<td>2006</td>
+</tr>
+<tr class="even">
+<td>PID</td>
+<td><code>CLONE_NEWPID</code></td>
+<td>process ID numbering; first process is PID 1</td>
+<td>2008</td>
+</tr>
+<tr class="odd">
+<td>Network</td>
+<td><code>CLONE_NEWNET</code></td>
+<td>interfaces, routes, iptables/nftables rules, sockets, ports</td>
+<td>2008-2009</td>
+</tr>
+<tr class="even">
+<td>User</td>
+<td><code>CLONE_NEWUSER</code></td>
+<td>UID/GID mappings and capabilities</td>
+<td>2013 (3.8)</td>
+</tr>
+<tr class="odd">
+<td>Cgroup</td>
+<td><code>CLONE_NEWCGROUP</code></td>
+<td>the view of the cgroup hierarchy</td>
+<td>2016</td>
+</tr>
+<tr class="even">
+<td>Time</td>
+<td><code>CLONE_NEWTIME</code></td>
+<td>offsets for the monotonic and boot clocks</td>
+<td>2020</td>
+</tr>
+</tbody>
+</table>
+<p>A few details matter in practice.</p>
+<p><strong>Mount namespaces and <code>pivot_root</code>.</strong> A new
+mount namespace starts as a copy of the parent’s mounts. The runtime
+then mounts the container’s root filesystem, mounts <code>/proc</code>,
+<code>/sys</code>, <code>/dev</code> and any volumes inside it, and
+calls <code>pivot_root</code> to make that the new <code>/</code> and
+detach the old root entirely. <code>chroot</code> alone isn’t enough: a
+root process can escape a chroot, and the old root would still be
+reachable in the mount table. Runtimes also <strong>mask</strong>
+sensitive paths (for example <code>/proc/kcore</code>,
+<code>/proc/keys</code>, parts of <code>/sys/firmware</code>) by
+mounting over them, and make others read-only, because
+<code>/proc</code> and <code>/sys</code> expose a lot of host-wide state
+that namespaces don’t cover.</p>
+<p><strong>PID namespaces.</strong> PIDs are hierarchical: a process has
+a PID in its own namespace and in every ancestor namespace. The first
+process in a new PID namespace becomes PID 1 there, with PID 1’s special
+duties (section 7). When it exits, the kernel kills everything else in
+the namespace.</p>
+<p><strong>Network namespaces.</strong> A new network namespace is empty
+except for a loopback interface. To connect it, the runtime (or a CNI
+plugin in Kubernetes) creates a <strong>veth pair</strong>, a virtual
+cable with one end in the container and the other on the host, attaches
+the host end to a bridge (Docker’s <code>docker0</code>) or routes it,
+and sets up NAT for outbound traffic and port publishing. In Kubernetes,
+all containers in a pod share one network namespace, which is why they
+can talk over <code>localhost</code> and can’t both bind port 8080. The
+pause container that you see in <code>crictl ps</code> exists mainly to
+hold that namespace open.</p>
+<p><strong>What namespaces don’t isolate.</strong> The kernel’s own
+state is shared: the system clock (only monotonic and boottime offsets
+are namespaced), kernel modules, most of <code>/sys</code>, the kernel
+keyring, <code>dmesg</code> unless restricted, and performance counters.
+This is why the seccomp profile blocks calls such as
+<code>kexec_load</code>, <code>keyctl</code> and <code>bpf</code>, and
+why runtimes mask parts of <code>/proc</code>. Michael Kerrisk, the
+Linux man-pages maintainer, sums up the model in a talk title: the
+container is an illusion maintained by the kernel, and there are “plenty
+of clues if one looks.”</p>
+<h2 id="user-namespaces-and-rootless-containers">3. User namespaces and
+rootless containers</h2>
+<p>The user namespace is the one that changes the security story. Inside
+a user namespace, a process can have UID 0 and a full set of
+capabilities, but those capabilities only apply to resources owned by
+that namespace (its mount, network and PID namespaces, for instance),
+not to the host. A mapping written to
+<code>/proc/&lt;pid&gt;/uid_map</code> says how IDs translate: a common
+mapping is “UID 0 to 65535 inside correspond to 100000 to 165535
+outside.”</p>
+<p>The effect is that “root in the container” becomes “an unprivileged
+user on the host.” If that process escapes the container’s filesystem
+view, it finds files owned by real host UIDs it can’t touch. Several
+historical escapes, including CVE-2019-5736 described in section 8,
+didn’t work against containers using user namespaces for exactly this
+reason.</p>
+<p>User namespaces also make <strong>rootless containers</strong>
+possible. Creating a user namespace needs no privilege, so an ordinary
+user can run Podman, rootless Docker or BuildKit: the tool creates a
+user namespace mapping their own UID to root inside, plus a range of
+subordinate IDs from <code>/etc/subuid</code> (assigned via the setuid
+helpers <code>newuidmap</code> and <code>newgidmap</code>), and then
+creates the other namespaces from inside it. Networking needs a
+user-space helper such as slirp4netns or pasta, because an unprivileged
+user can’t create veth pairs on the host.</p>
+<p>Why isn’t this the default everywhere? Historically there were three
+reasons. First, file ownership: image layers are stored with real UIDs,
+and shifting them for every container was expensive until
+<strong>idmapped mounts</strong> (kernel 5.12, 2021) let the kernel
+translate ownership at mount time. Second, attack surface: letting
+unprivileged users create user namespaces exposes kernel code paths that
+used to be reachable only by root, and a series of privilege-escalation
+bugs came through that door. Several distributions restrict unprivileged
+user namespaces for this reason. Third, compatibility with workloads
+that expect real root. Kubernetes added per-pod user namespaces
+(<code>hostUsers: false</code>) and has been moving it through beta in
+recent releases. It’s worth turning on for multi-tenant clusters once
+your kernel and runtime support it.</p>
+<h2 id="cgroups-what-the-process-may-use">4. cgroups: what the process
+may use</h2>
+<p>Namespaces control visibility; <strong>control groups</strong>
+control consumption. A cgroup is a directory in a special filesystem
+(<code>/sys/fs/cgroup</code>). You put processes in it by writing their
+PIDs to <code>cgroup.procs</code>, and you set limits by writing to
+files such as <code>memory.max</code>. Google engineers started the work
+in 2006 as “process containers,” and it was merged in 2008 (2.6.24). The
+first version let each controller (cpu, memory, blkio and so on) have
+its own hierarchy, which turned out to be hard to reason about.
+<strong>cgroup v2</strong>, declared stable in 2016 (4.5), uses a single
+unified hierarchy with a few strict rules, such as “no internal
+processes”: a non-root cgroup that hands out resources to child cgroups
+can’t also hold processes itself. Most current distributions boot with
+v2 only, and Kubernetes support for v2 went GA in 1.25 (2022).</p>
+<p>The controllers you will meet:</p>
+<ul>
+<li><strong>CPU.</strong> <code>cpu.weight</code> (default 100, range 1
+to 10000) sets a proportional share when the CPU is contended.
+<code>cpu.max</code> takes <code>"$MAX $PERIOD"</code>, default
+<code>"max 100000"</code>, and caps the group at MAX microseconds of CPU
+time per PERIOD. Kubernetes maps a container’s CPU
+<strong>request</strong> to weight and its CPU <strong>limit</strong> to
+<code>cpu.max</code>.</li>
+<li><strong>Memory.</strong> <code>memory.max</code> is the hard limit:
+if usage hits it and reclaim can’t bring it down, the kernel’s OOM
+killer runs inside the cgroup. <code>memory.high</code> is a softer
+ceiling: going over it throttles the group and forces aggressive
+reclaim, and the kernel documentation is explicit that going over it
+“never invokes the OOM killer.” <code>memory.min</code> and
+<code>memory.low</code> protect memory from reclaim (hard and
+best-effort respectively). <code>memory.oom.group</code> makes the OOM
+killer kill the whole group together rather than picking one process,
+useful when a half-dead set of workers is worse than a restart.</li>
+<li><strong>PIDs.</strong> <code>pids.max</code> caps the number of
+tasks, which is the defence against a fork bomb in one container taking
+down the host.</li>
+<li><strong>I/O.</strong> <code>io.max</code> sets bandwidth and IOPS
+limits per device; <code>io.weight</code> sets proportional share.
+Buffered writes are attributed correctly in v2, which was one of the
+main motivations for the redesign.</li>
+<li><strong>Pressure stall information (PSI).</strong>
+<code>cpu.pressure</code>, <code>memory.pressure</code> and
+<code>io.pressure</code> report the share of time tasks in the group
+were stalled waiting for that resource, over 10, 60 and 300 second
+windows. PSI is a better saturation signal than utilisation, and tools
+such as Meta’s oomd and systemd-oomd use it to kill or shed load before
+the kernel OOM killer has to.</li>
+</ul>
+<p>Memory accounting includes the page cache that the group’s processes
+bring in, and kernel memory such as socket buffers and dentries. That
+surprises people: a container that reads a large file “uses” that memory
+until it is reclaimed. It’s usually reclaimable, but dashboards that
+show <code>memory.current</code> instead of the working set make healthy
+containers look close to their limit.</p>
+<h2 id="how-limits-actually-behave">5. How limits actually behave</h2>
+<p>Most container performance incidents come from the gap between what a
+limit sounds like and what the kernel does.</p>
+<p><strong>CPU limits are quotas over a period, not a speed.</strong> A
+limit of 2 CPUs becomes <code>cpu.max = "200000 100000"</code>: 200 ms
+of CPU time per 100 ms period, across all the cgroup’s threads. A
+single-threaded service can never hit that. But a service with 16
+threads handling a burst can burn 200 ms of quota in the first 12.5 ms
+of a period, and then every thread is <strong>throttled</strong> for the
+remaining 87.5 ms. Average utilisation over a minute might be 30%, and
+p99 latency still jumps by tens of milliseconds. The metric to watch is
+<code>nr_throttled</code> and <code>throttled_usec</code> in
+<code>cpu.stat</code>, not utilisation. A long-running Kubernetes issue
+(#51135) collected years of these reports, and a kernel bug that made
+throttling worse than intended was fixed around 5.4. Common responses
+are to set CPU requests but no CPU limits for latency-sensitive services
+(letting weights share spare CPU), to size thread pools to the limit, or
+to use the <code>cpu.max.burst</code> setting where available.</p>
+<p><strong>Runtimes read the host, not the cgroup, unless told
+otherwise.</strong> A process that asks “how many CPUs do I have?” via
+<code>/proc/cpuinfo</code> or <code>sched_getaffinity</code> sees the
+host’s cores. The JVM used that to size its heap and GC threads until
+container support arrived in JDK 10 and was backported to 8u191
+(<code>-XX:+UseContainerSupport</code>, now default). Go’s runtime set
+<code>GOMAXPROCS</code> to the host core count for years, which combined
+badly with CPU quotas; Go 1.25 (2025) made the default respect the
+cgroup CPU limit. Node.js, Python worker pools and many thread pool
+libraries still need explicit configuration. Check what your runtime
+thinks it has.</p>
+<p><strong>Memory limits end in a kill.</strong> When
+<code>memory.max</code> is hit and reclaim fails, the OOM killer picks a
+process in the cgroup and sends SIGKILL. In Kubernetes you see
+<code>OOMKilled</code> and exit code 137 (128 + 9). There’s no
+exception, no graceful shutdown and often no log line from the
+application. Two practical rules: set heap and cache sizes as a fraction
+of the limit (leaving room for thread stacks, native buffers and page
+cache), and alert on OOM kills and on memory PSI, not just on usage.</p>
+<p><strong>Requests are a scheduling promise; limits are
+enforcement.</strong> Kubernetes puts pods into QoS classes:
+<em>Guaranteed</em> (requests equal limits for every container),
+<em>Burstable</em> and <em>BestEffort</em>. Under node memory pressure,
+the kubelet evicts BestEffort and over-request Burstable pods first, and
+<code>oom_score_adj</code> is set so the kernel prefers to kill them
+too. If a service must not be killed, give it requests that match its
+real use.</p>
+<h2 id="images-and-the-root-filesystem">6. Images and the root
+filesystem</h2>
+<p>An <strong>OCI image</strong> is not a disk. It’s a small graph of
+content-addressed blobs:</p>
+<ul>
+<li>A <strong>manifest</strong> listing a config blob and an ordered
+list of layer blobs, each referenced by its SHA-256 digest.</li>
+<li>A <strong>config</strong> with the default command, environment,
+user, working directory and the history of how the image was built.</li>
+<li><strong>Layers</strong>, each a tar archive (usually gzip or zstd
+compressed) of the files added, changed or deleted by one build
+step.</li>
+</ul>
+<p>Because blobs are addressed by digest, two images built on the same
+base share those layers on disk and in the registry, and a pull only
+downloads the layers you don’t already have. Referencing an image by
+digest (<code>image@sha256:...</code>) rather than by tag pins exactly
+what runs, which is the basis of supply-chain controls such as signature
+verification.</p>
+<p>At run time the layers have to look like one directory tree. The
+default way to do that on Linux is <strong>overlayfs</strong>, merged
+into the kernel in 3.18 (2014). An overlay mount takes one or more
+read-only <strong>lower</strong> directories (the extracted image
+layers), one writable <strong>upper</strong> directory (this container’s
+private layer) and a work directory, and presents their union:</p>
+<ul>
+<li><strong>Reads</strong> find the topmost layer that has the
+file.</li>
+<li><strong>The first write to a file from a lower layer triggers a
+copy-up</strong>: the whole file is copied into the upper directory,
+then modified. Appending one line to a 2 GB file in an image copies 2
+GB. Databases and logs should live on volumes, not in the container’s
+layer.</li>
+<li><strong>Deleting a file from a lower layer</strong> creates a
+<strong>whiteout</strong> in the upper layer (a character device with
+device number 0/0) that hides it. Deleting a directory and recreating it
+uses an “opaque” marker so lower contents don’t show through.</li>
+</ul>
+<p>This explains several Dockerfile habits. Deleting a file in a later
+<code>RUN</code> step doesn’t shrink the image, because the earlier
+layer still contains it; you only add a whiteout. Secrets copied in and
+then deleted are still in the earlier layer. Combining install and
+cleanup in one <code>RUN</code>, using multi-stage builds, and ordering
+steps so that rarely changing layers come first (dependencies before
+source) all follow from the layer model.</p>
+<p>Container runtimes call the code that prepares these mounts a
+<strong>snapshotter</strong> (containerd) or <strong>storage
+driver</strong> (Docker’s <code>overlay2</code>). Alternatives exist for
+special cases: lazy-pulling snapshotters such as stargz or SOCI fetch
+file contents on demand so large images start before the full download
+finishes, which matters for multi-gigabyte ML images.</p>
+<h2 id="the-runtime-stack-and-pid-1">7. The runtime stack, and PID
+1</h2>
+<p>When you type <code>docker run</code> or the kubelet starts a pod,
+several programs are involved:</p>
+<ol type="1">
+<li><strong>The client or orchestrator.</strong> The <code>docker</code>
+CLI talks to the Docker daemon; the kubelet talks to a runtime over the
+<strong>Container Runtime Interface (CRI)</strong>, a gRPC API.
+Kubernetes removed its built-in Docker adapter (“dockershim”) in 1.24
+(2022), and clusters now use containerd or CRI-O directly. Images built
+with Docker still run unchanged, because both sides speak OCI.</li>
+<li><strong>The high-level runtime (containerd or CRI-O).</strong> Pulls
+and unpacks images, manages snapshots, creates the OCI bundle, and
+tracks container lifecycle and events.</li>
+<li><strong>The shim.</strong> One small process per container
+(<code>containerd-shim-runc-v2</code>). It is the container’s parent
+after setup, holds its stdio and exit status, and lets containerd
+restart or upgrade without killing running containers.</li>
+<li><strong>The low-level runtime (runc, crun, youki).</strong> Reads
+<code>config.json</code>, creates namespaces, writes cgroup files,
+mounts the root filesystem, applies capabilities, seccomp and LSM
+profiles, and finally <code>execve</code>s your program. Then it exits.
+runc is not running while your container runs.</li>
+</ol>
+<p>Swapping the last layer is how sandboxed runtimes plug in (section
+9): Kubernetes’ <code>RuntimeClass</code> selects a different OCI
+runtime handler, such as <code>runsc</code> for gVisor or Kata’s shim,
+without changing anything above it.</p>
+<p><strong>The PID 1 problem.</strong> Whatever process is first in the
+container becomes PID 1 in its PID namespace, and Linux treats PID 1
+specially in two ways. First, the kernel doesn’t apply default signal
+actions to it: a SIGTERM that the process hasn’t installed a handler for
+is simply ignored. That’s why <code>docker stop</code> on a shell-script
+entrypoint often waits the full 10-second grace period and then sends
+SIGKILL, and why Kubernetes pods hang in Terminating for
+<code>terminationGracePeriodSeconds</code>. Second, PID 1 inherits
+orphaned processes and is expected to reap them with <code>wait</code>.
+A program that spawns children and doesn’t reap them accumulates
+zombies, which eventually exhaust <code>pids.max</code>. The fixes: use
+the exec form of <code>CMD</code>/<code>ENTRYPOINT</code> so your
+program is PID 1 rather than <code>/bin/sh -c</code>; use
+<code>exec</code> at the end of wrapper scripts; handle SIGTERM
+explicitly; or run a tiny init such as tini
+(<code>docker run --init</code>), which forwards signals and reaps
+zombies.</p>
+<h2 id="the-security-model-and-where-it-has-broken">8. The security
+model, and where it has broken</h2>
+<p>Because the kernel is shared, container security is defence in depth
+around the system call interface. A default Docker or containerd
+container gets:</p>
+<ul>
+<li><strong>Capabilities.</strong> Root’s powers are split into about
+forty capabilities (41 as of recent kernels). The default set keeps 14,
+such as <code>CHOWN</code>, <code>NET_BIND_SERVICE</code>,
+<code>SETUID</code> and <code>KILL</code>, and drops the dangerous ones
+such as <code>SYS_ADMIN</code> (mount, many namespace operations),
+<code>SYS_MODULE</code>, <code>SYS_PTRACE</code>, <code>NET_ADMIN</code>
+and <code>SYS_TIME</code>. You can drop more with
+<code>--cap-drop=ALL</code> and add back only what’s needed.</li>
+<li><strong>Seccomp.</strong> Docker’s default seccomp profile is an
+allowlist that, per its documentation, “disables around 44 system calls
+out of 300+,” including <code>mount</code>, <code>reboot</code>,
+<code>kexec_load</code>, <code>bpf</code>, <code>ptrace</code>, and the
+keyring calls <code>keyctl</code>, <code>add_key</code> and
+<code>request_key</code>, which aren’t namespaced. Kubernetes doesn’t
+apply a seccomp profile unless you ask for <code>RuntimeDefault</code>,
+which the Pod Security “restricted” standard requires.</li>
+<li><strong>LSMs.</strong> AppArmor (Ubuntu, Debian) or SELinux (RHEL,
+Fedora) profiles limit which files and operations the process may touch,
+even as root. SELinux’s per-container MCS labels stop one container from
+reading another’s files even if both escape their mount views.</li>
+<li><strong><code>no_new_privs</code></strong> so setuid binaries in the
+image can’t gain privileges, and a read-only root filesystem where the
+app allows it.</li>
+</ul>
+<p><strong><code>--privileged</code> turns most of this off</strong>:
+all capabilities, no seccomp, no LSM confinement, access to host
+devices. A privileged container is root on the host with extra steps.
+The same goes for mounting the Docker socket
+(<code>/var/run/docker.sock</code>) into a container: anything that can
+talk to the daemon can start a privileged container. Treat both as host
+access, because they are.</p>
+<p>Real escapes show where the layers matter:</p>
+<ul>
+<li><strong>CVE-2019-5736 (runc, February 2019).</strong> A process in
+the container could make runc execute itself via
+<code>/proc/self/exe</code> (for example through a script whose
+interpreter line was <code>#!/proc/self/exe</code>), keep a file
+descriptor to that <code>/proc/&lt;pid&gt;/exe</code>, and once runc
+exited, write through it to <strong>overwrite the runc binary on the
+host</strong>. The next <code>docker exec</code> or container start then
+ran attacker code as host root. The fix made runc copy itself into a
+sealed, anonymous in-memory file (<code>memfd_create</code>) and
+re-execute from that, so <code>/proc/self/exe</code> no longer points at
+the host binary. Containers using user namespaces weren’t exploitable,
+because container root couldn’t write to a host-root-owned file.</li>
+<li><strong>CVE-2024-21626, “Leaky Vessels” (runc, January
+2024).</strong> runc leaked a file descriptor for a host directory into
+the container setup, and called <code>chdir</code> to the image’s
+working directory before closing it. Setting <code>WORKDIR</code> to a
+path under <code>/proc/self/fd/</code> let a process start with its
+current directory on the host filesystem. A malicious image, or a
+Dockerfile built <code>FROM</code> a malicious base, was enough. Fixed
+in runc 1.1.12.</li>
+<li><strong>Kernel bugs</strong> such as Dirty COW (2016) and Dirty Pipe
+(2022) were usable from inside default containers, because the
+vulnerable code was reachable by ordinary system calls that any process
+needs. No amount of runtime configuration closes a hole in the shared
+kernel.</li>
+</ul>
+<p>The pattern: most escapes hit either the runtime’s setup code (a
+short, privileged window) or the kernel’s system call surface. The first
+is mitigated by keeping runtimes patched and using user namespaces. The
+second is why multi-tenant platforms that run untrusted code add a
+stronger boundary.</p>
+<h2 id="stronger-boundaries-gvisor-kata-and-firecracker">9. Stronger
+boundaries: gVisor, Kata and Firecracker</h2>
+<p>When the workload is untrusted (customer code, CI jobs from forks, AI
+agents running generated code), the usual answer is to stop sharing the
+host kernel, or at least to stop exposing it directly.</p>
+<ul>
+<li><strong>gVisor</strong> (Google, 2018) is an application kernel
+written in Go. Its “Sentry” implements Linux system calls in user space
+and only uses a small set of host system calls itself, so a bug in, say,
+the host’s networking code isn’t directly reachable from the container.
+It runs as an OCI runtime (<code>runsc</code>). The cost is system call
+overhead and incomplete compatibility for unusual syscalls, so I/O-heavy
+and syscall-heavy workloads slow down most.</li>
+<li><strong>Kata Containers</strong> run each pod inside a lightweight
+virtual machine with its own guest kernel, using a hypervisor such as
+QEMU, Cloud Hypervisor or Firecracker, while presenting a normal OCI and
+CRI interface. The boundary is hardware virtualisation; the cost is a
+guest kernel’s memory and slower startup than a plain container.</li>
+<li><strong>Firecracker</strong> (AWS, NSDI 2020) is a minimal virtual
+machine monitor built for Lambda and Fargate. The paper explains that
+per-function containers forced “a fundamental tradeoff between security
+and code compatibility,” so AWS built microVMs instead: about 50,000
+lines of Rust (the paper says 96% fewer than QEMU), booting “to
+application code in less than 125ms,” with “memory overhead of less than
+5MB” per microVM and up to 150 microVMs created per second per host.
+Firecracker itself runs inside a <strong>jailer</strong> that uses the
+same container tricks around the VMM process: chroot, PID and network
+namespaces, dropped privileges and a seccomp filter allowing 24 system
+calls and 30 ioctls.</li>
+</ul>
+<p>That last detail is the useful mental model. These aren’t
+alternatives to namespaces and cgroups so much as extra layers:
+Firecracker puts a hardware boundary between untrusted code and the
+host, then confines the VMM with container primitives in case the VMM
+itself is compromised.</p>
+<p>A rough decision rule: your own services from your own CI can share a
+kernel with defaults tightened (non-root user,
+<code>RuntimeDefault</code> seccomp, dropped capabilities, read-only
+root, user namespaces if available). Code from people you don’t trust
+deserves a sandboxed runtime or a microVM, selected per workload through
+<code>RuntimeClass</code> or the platform’s equivalent.</p>
+<h2 id="a-practical-checklist">10. A practical checklist</h2>
+<p>For the containers you already run:</p>
+<ol type="1">
+<li><strong>Run as non-root</strong> (<code>USER</code> in the
+Dockerfile, <code>runAsNonRoot</code> in Kubernetes), drop all
+capabilities and add back only what’s needed, and set
+<code>allowPrivilegeEscalation: false</code>.</li>
+<li><strong>Turn on <code>RuntimeDefault</code> seccomp</strong>
+cluster-wide, and enforce the Pod Security “restricted” or “baseline”
+standard per namespace.</li>
+<li><strong>Never mount the Docker socket or use
+<code>--privileged</code></strong> for application workloads; treat
+existing uses as host-root access in threat models.</li>
+<li><strong>Patch runc/containerd/CRI-O and the kernel</strong> like you
+patch anything else that is internet-facing, because they are your
+isolation boundary.</li>
+<li><strong>Watch <code>cpu.stat</code> throttling and memory
+PSI</strong>, not just utilisation. Reconsider CPU limits on
+latency-sensitive services.</li>
+<li><strong>Make runtimes cgroup-aware</strong>: check JVM, Go, Node and
+thread pool sizing against the limit, and size heaps below
+<code>memory.max</code> with headroom.</li>
+<li><strong>Fix PID 1</strong>: exec-form entrypoints, SIGTERM handlers,
+or <code>--init</code>/tini.</li>
+<li><strong>Keep data out of the container layer</strong>: volumes for
+databases and logs to avoid copy-up costs and lost data.</li>
+<li><strong>Pin images by digest</strong> in production and keep images
+small with multi-stage builds.</li>
+<li><strong>Use a sandboxed runtime for untrusted code</strong>, and
+test that your workloads actually run on it before you need it.</li>
+</ol>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>The kernel has no “container.” A container is a process with
+namespaces (its view), cgroups (its budget), an overlay root filesystem
+and privilege filters, described by an OCI <code>config.json</code> and
+set up by a runtime such as runc, which then exits.</li>
+<li>Eight namespace types (mount, UTS, IPC, PID, network, user, cgroup,
+time) hide parts of the system, but the kernel itself, its clock,
+keyring, modules and much of <code>/proc</code> and <code>/sys</code>
+stay shared.</li>
+<li>User namespaces map container root to an unprivileged host user and
+enable rootless containers; they would have blocked notable escapes, and
+idmapped mounts removed much of their cost.</li>
+<li>cgroup v2 limits behave in specific ways: <code>cpu.max</code> is a
+quota per 100 ms period that bursty multi-threaded code can exhaust
+early; <code>memory.max</code> ends in an OOM kill while
+<code>memory.high</code> throttles; PSI measures stalls.</li>
+<li>Images are content-addressed layers stacked by overlayfs; writes
+copy whole files up, deletes leave whiteouts, so deleted files and
+secrets stay in earlier layers.</li>
+<li>PID 1 ignores unhandled SIGTERM and must reap zombies; use exec-form
+entrypoints or a tiny init.</li>
+<li>Security is defence in depth around a shared kernel: capabilities,
+seccomp (Docker’s default blocks around 44 syscalls), LSMs and user
+namespaces. <code>--privileged</code> and the Docker socket are host
+root. For untrusted code, use gVisor, Kata or Firecracker.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Pick one latency-sensitive service you run in containers. Does it
+have a CPU limit? How would you find out from <code>cpu.stat</code>
+whether it is being throttled during bursts, and what would you change
+if it is?</li>
+<li>Your service was OOM-killed with exit code 137 but its dashboard
+showed memory at 70% of the limit a minute earlier. What could explain
+that gap, and which metrics would you add?</li>
+<li>Which of your containers run as root, mount the Docker socket, or
+run privileged? What would an attacker who got code execution in each
+one be able to do on the host?</li>
+<li>Why did user namespaces stop CVE-2019-5736 but wouldn’t have stopped
+Dirty Pipe? What does that tell you about which layer protects against
+which class of bug?</li>
+<li>If you had to run untrusted user-submitted code (for example, a
+code-execution feature for an AI assistant), would you choose gVisor,
+Kata, Firecracker, or hardened plain containers? What would you measure
+to decide?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Linux kernel documentation, “Control Group v2”
+(admin-guide/cgroup-v2): <code>cpu.max</code>, <code>cpu.weight</code>,
+<code>memory.high</code>, <code>memory.max</code>,
+<code>memory.min/low</code>, <code>memory.oom.group</code>, PSI files,
+no-internal-process rule.
+https://docs.kernel.org/admin-guide/cgroup-v2.html</li>
+<li>Michael Kerrisk, “Containers as an illusion”, NDC Security 2022
+slides, and the <code>namespaces(7)</code>,
+<code>user_namespaces(7)</code> and <code>capabilities(7)</code> man
+pages.
+https://www.man7.org/conf/ndcsecurity2022/containers_as_an_illusion-NDC-Security-2022-Kerrisk.pdf</li>
+<li>Open Container Initiative, Runtime Specification and Image
+Specification (v1.0, 2017).
+https://github.com/opencontainers/runtime-spec</li>
+<li>Docker documentation, “Seccomp security profiles for Docker”
+(default profile, blocked syscalls).
+https://docs.docker.com/engine/security/seccomp/</li>
+<li>Linux kernel documentation, “Overlay Filesystem” (lower/upper/work
+directories, copy-up, whiteouts, opaque directories).</li>
+<li>Palo Alto Networks Unit 42, “Breaking Docker via runC: Explaining
+CVE-2019-5736”, February 2019.
+https://unit42.paloaltonetworks.com/breaking-docker-via-runc-explaining-cve-2019-5736/</li>
+<li>Snyk Labs, “CVE-2024-21626: runc process.cwd container breakout”
+(Leaky Vessels), January 2024.
+https://labs.snyk.io/resources/cve-2024-21626-runc-process-cwd-container-breakout/</li>
+<li>Alexandru Agache et al., “Firecracker: Lightweight Virtualization
+for Serverless Applications”, NSDI 2020.
+https://www.usenix.org/conference/nsdi20/presentation/agache</li>
+<li>gVisor documentation (architecture, Sentry, platforms) and Kata
+Containers documentation.</li>
+<li>Kubernetes issue #51135, “CFS quotas can lead to unnecessary
+throttling”, and Kubernetes documentation on resource management, QoS
+classes, RuntimeClass, Pod Security Standards and user namespaces.</li>
+<li>Liz Rice, <em>Container Security</em> (O’Reilly, 2020), chapters on
+container isolation and runtimes.</li>
+<li>Earlier readings on this site: Kubernetes control plane, secrets
+management, mTLS and workload identity, software supply chain,
+multi-tenant SaaS.</li>
+</ul>
+<p><em>Verification note: the cgroup v2 file semantics and defaults,
+Docker’s seccomp profile description, the mechanisms and fixes for
+CVE-2019-5736 and CVE-2024-21626, the user-namespace points from
+Kerrisk’s slides, and all Firecracker figures were checked against the
+sources above today. Namespace introduction dates, the overlayfs,
+idmapped-mount, cgroup v2, dockershim-removal and Kubernetes cgroup v2
+GA versions, the default capability count, the JVM and Go
+container-awareness versions, and the gVisor and Kata descriptions are
+from memory and the cited books and docs rather than re-checked today.
+The decision rules and checklist are my synthesis.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/infrastructure.html">Infrastructure</a><a class="chip" href="/topics/security.html">Security</a></div>
+          <div class="daynav"><a href="/reading/facebook-tao.html"><div class="kicker">← Older · Dec 20</div><div class="t">Case study: TAO, the cache that serves Facebook&#x27;s social graph</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
