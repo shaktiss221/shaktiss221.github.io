@@ -1,0 +1,57 @@
+<svg viewBox="0 0 760 520" role="img" aria-label="A simplified map of consistency models. Arrows point from weaker to stronger models. Transactional models on the left: read committed, monotonic atomic view, repeatable read, snapshot isolation, serializable. Single-object models on the right: monotonic reads, monotonic writes, writes follow reads, read your writes, PRAM, causal, sequential, linearizable. Strict serializable sits on top of both. Bands show availability: strict serializable down to repeatable read, snapshot isolation and sequential cannot stay available during a network partition; causal, PRAM and read your writes are at most sticky available; the weaker models can be totally available." font-size="13"><defs><marker id="cm1222" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Consistency models, and what they cost you during a partition</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Arrows point from a weaker model to a stronger one that implies it. Simplified from the Jepsen and Bailis et al. maps.</text>
+<rect x="24" y="66" width="712" height="152" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.07" stroke="var(--cds-chart-categorical-5)" stroke-opacity="0.5" stroke-width="1"></rect>
+<text x="34" y="82" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Unavailable in a partition</text>
+<text x="34" y="96" font-size="9.5" fill="var(--cds-text-secondary)">some nodes must refuse requests</text>
+<rect x="24" y="226" width="712" height="158" rx="8" fill="var(--cds-chart-categorical-4)" fill-opacity="0.07" stroke="var(--cds-chart-categorical-4)" stroke-opacity="0.5" stroke-width="1"></rect>
+<text x="34" y="242" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Sticky available</text>
+<text x="34" y="256" font-size="9.5" fill="var(--cds-text-secondary)">only if clients stay on one replica</text>
+<rect x="24" y="392" width="712" height="112" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.07" stroke="var(--cds-chart-categorical-1)" stroke-opacity="0.5" stroke-width="1"></rect>
+<text x="34" y="408" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Totally available</text>
+<text x="34" y="422" font-size="9.5" fill="var(--cds-text-secondary)">any replica can answer</text>
+<text x="570" y="414" text-anchor="end" font-size="10.5" font-style="italic" fill="var(--cds-text-secondary)"></text>
+<rect x="330.0" y="72" width="140" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="400" y="90" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Strict serializable</text>
+<rect x="186.0" y="126" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="250" y="144" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Serializable</text>
+<rect x="496.0" y="126" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="560" y="144" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Linearizable</text>
+<rect x="116.0" y="180" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="180" y="198" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Repeatable read</text>
+<rect x="256.0" y="180" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="320" y="198" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Snapshot isolation</text>
+<rect x="496.0" y="180" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="560" y="198" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Sequential</text>
+<rect x="496.0" y="238" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="560" y="256" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Causal</text>
+<rect x="436.0" y="292" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="500" y="310" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">PRAM</text>
+<rect x="356.0" y="346" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="420" y="364" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Read your writes</text>
+<rect x="225.0" y="406" width="150" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="300" y="424" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Monotonic atomic view</text>
+<rect x="116.0" y="460" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="180" y="478" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Read committed</text>
+<rect x="368.0" y="426" width="112" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="424" y="444" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Monotonic reads</text>
+<rect x="486.0" y="426" width="112" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="542" y="444" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Monotonic writes</text>
+<rect x="605.0" y="426" width="118" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="664" y="444" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Writes follow reads</text>
+<line x1="250" y1="126" x2="400" y2="102" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="560" y1="126" x2="400" y2="102" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="180" y1="180" x2="250" y2="156" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="320" y1="180" x2="250" y2="156" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="560" y1="180" x2="560" y2="156" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="560" y1="238" x2="560" y2="210" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="500" y1="292" x2="560" y2="268" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="664" y1="426" x2="560" y2="268" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="420" y1="346" x2="500" y2="322" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="424" y1="426" x2="500" y2="322" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="542" y1="426" x2="500" y2="322" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="300" y1="406" x2="320" y2="210" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="300" y1="406" x2="180" y2="210" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="180" y1="460" x2="300" y2="436" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="180" y1="460" x2="180" y2="210" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+</svg>

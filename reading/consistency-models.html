@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Consistency models and isolation levels, without the hand-waving · The Daily Commit</title>
+  <meta name="description" content="What &quot;consistent&quot; actually promises, from linearizability down to eventual consistency, and from serializable down to read committed. Covers histories and real-time order, linearizability and why it costs a quorum round trip, sequential and causal consistency, Bayou&#x27;s session guarantees (read your writes, monotonic reads), eventual consistency and quorums, the ANSI isolation levels and Berenson&#x27;s critique, the anomalies that matter in practice (lost update, write skew, read skew), what real databases ship by default (Bailis&#x27;s survey, Postgres, MySQL, Oracle, the Jepsen Postgres 12.3 finding), strict serializability, what S3 and DynamoDB promise, availability classes from the Jepsen map, and patterns for getting the guarantee you need per operation.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Consistency models and isolation levels, without the hand-waving</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>18 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#histories-observers-and-the-two-families">Histories,
+observers and the two families</a><a href="#linearizability-one-copy-in-real-time">Linearizability: one
+copy, in real time</a><a href="#eventual-consistency-and-quorums">Eventual consistency and
+quorums</a><a href="#isolation-levels-what-the-standard-says-and-what-it-missed">Isolation levels: what the standard says, and what it missed</a><a href="#what-databases-actually-give-you">What databases actually
+give you</a><a href="#strict-serializability-and-the-systems-that-offer-it">Strict
+serializability and the systems that offer it</a><a href="#what-popular-managed-services-promise">What popular managed
+services promise</a><a href="#getting-the-guarantee-you-need-per-operation">Getting the
+guarantee you need, per operation</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 18 min left</div>
+      </nav>
+      <article class="article" data-slug="consistency-models" data-minutes="18">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/distributed-systems.html">Distributed Systems</a> · December 22, 2026 · 18 min</div>
+        <h1>Consistency models and isolation levels, without the hand-waving</h1>
+        <p class="dek">What &quot;consistent&quot; actually promises, from linearizability down to eventual consistency, and from serializable down to read committed. Covers histories and real-time order, linearizability and why it costs a quorum round trip, sequential and causal consistency, Bayou&#x27;s session guarantees (read your writes, monotonic reads), eventual consistency and quorums, the ANSI isolation levels and Berenson&#x27;s critique, the anomalies that matter in practice (lost update, write skew, read skew), what real databases ship by default (Bailis&#x27;s survey, Postgres, MySQL, Oracle, the Jepsen Postgres 12.3 finding), strict serializability, what S3 and DynamoDB promise, availability classes from the Jepsen map, and patterns for getting the guarantee you need per operation.</p>
+<p>“Is it consistent?” is one of the least useful questions in backend
+engineering, because the word means at least three different things. In
+ACID, C means the database enforces your invariants. In CAP, C means
+linearizability, a precise property of single objects under concurrency.
+And in everyday talk about replicas and caches, “consistent” loosely
+means “I see what I just wrote.” The precise vocabulary exists, and it
+has been around for decades: Lamport defined sequential consistency in
+1979, Herlihy and Wing defined linearizability in 1990, the SQL standard
+defined isolation levels in 1992, and Berenson and colleagues showed in
+1995 that those definitions missed important anomalies. Most bugs in
+this area come from assuming a stronger model than the system actually
+provides. This reading builds the map of models, explains what each one
+rules out and what it costs, and ends with patterns for getting the
+guarantee you actually need, operation by operation.</p>
+<h2 id="histories-observers-and-the-two-families">1. Histories,
+observers and the two families</h2>
+<p>A consistency model is a set of allowed <strong>histories</strong>. A
+history is a record of operations as clients saw them: each operation
+has an invocation time, a completion time, inputs and the value
+returned. A model says which histories are legal. “Stronger” means fewer
+legal histories, so fewer surprises for the application, and usually
+more coordination for the system.</p>
+<p>Two families of models grew up separately and only later met:</p>
+<ul>
+<li><strong>Single-object models</strong> come from distributed systems
+and multiprocessor memory: what happens when many clients read and write
+one register, key or document? Linearizability, sequential consistency,
+causal consistency and the session guarantees live here.</li>
+<li><strong>Transactional models</strong> come from databases: what
+happens when transactions touch many objects at once? Serializability,
+snapshot isolation, repeatable read and read committed live here.</li>
+</ul>
+<p>The interesting place is where they meet. <strong>Strict
+serializability</strong> is both: transactions appear to happen one at a
+time, in an order consistent with real time. It’s the strongest model in
+common use, and the top node of the diagram below.</p>
+<figure class="diagram"><svg viewBox="0 0 760 520" role="img" aria-label="A simplified map of consistency models. Arrows point from weaker to stronger models. Transactional models on the left: read committed, monotonic atomic view, repeatable read, snapshot isolation, serializable. Single-object models on the right: monotonic reads, monotonic writes, writes follow reads, read your writes, PRAM, causal, sequential, linearizable. Strict serializable sits on top of both. Bands show availability: strict serializable down to repeatable read, snapshot isolation and sequential cannot stay available during a network partition; causal, PRAM and read your writes are at most sticky available; the weaker models can be totally available." font-size="13"><defs><marker id="cm1222" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Consistency models, and what they cost you during a partition</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Arrows point from a weaker model to a stronger one that implies it. Simplified from the Jepsen and Bailis et al. maps.</text>
+<rect x="24" y="66" width="712" height="152" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.07" stroke="var(--cds-chart-categorical-5)" stroke-opacity="0.5" stroke-width="1"></rect>
+<text x="34" y="82" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Unavailable in a partition</text>
+<text x="34" y="96" font-size="9.5" fill="var(--cds-text-secondary)">some nodes must refuse requests</text>
+<rect x="24" y="226" width="712" height="158" rx="8" fill="var(--cds-chart-categorical-4)" fill-opacity="0.07" stroke="var(--cds-chart-categorical-4)" stroke-opacity="0.5" stroke-width="1"></rect>
+<text x="34" y="242" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Sticky available</text>
+<text x="34" y="256" font-size="9.5" fill="var(--cds-text-secondary)">only if clients stay on one replica</text>
+<rect x="24" y="392" width="712" height="112" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.07" stroke="var(--cds-chart-categorical-1)" stroke-opacity="0.5" stroke-width="1"></rect>
+<text x="34" y="408" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Totally available</text>
+<text x="34" y="422" font-size="9.5" fill="var(--cds-text-secondary)">any replica can answer</text>
+<text x="570" y="414" text-anchor="end" font-size="10.5" font-style="italic" fill="var(--cds-text-secondary)"></text>
+<rect x="330.0" y="72" width="140" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="400" y="90" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Strict serializable</text>
+<rect x="186.0" y="126" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="250" y="144" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Serializable</text>
+<rect x="496.0" y="126" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="560" y="144" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Linearizable</text>
+<rect x="116.0" y="180" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="180" y="198" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Repeatable read</text>
+<rect x="256.0" y="180" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="320" y="198" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Snapshot isolation</text>
+<rect x="496.0" y="180" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="560" y="198" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Sequential</text>
+<rect x="496.0" y="238" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="560" y="256" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Causal</text>
+<rect x="436.0" y="292" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="500" y="310" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">PRAM</text>
+<rect x="356.0" y="346" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="420" y="364" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Read your writes</text>
+<rect x="225.0" y="406" width="150" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="300" y="424" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Monotonic atomic view</text>
+<rect x="116.0" y="460" width="128" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="180" y="478" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Read committed</text>
+<rect x="368.0" y="426" width="112" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="424" y="444" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Monotonic reads</text>
+<rect x="486.0" y="426" width="112" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="542" y="444" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Monotonic writes</text>
+<rect x="605.0" y="426" width="118" height="28" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.13" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="664" y="444" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Writes follow reads</text>
+<line x1="250" y1="126" x2="400" y2="102" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="560" y1="126" x2="400" y2="102" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="180" y1="180" x2="250" y2="156" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="320" y1="180" x2="250" y2="156" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="560" y1="180" x2="560" y2="156" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="560" y1="238" x2="560" y2="210" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="500" y1="292" x2="560" y2="268" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="664" y1="426" x2="560" y2="268" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="420" y1="346" x2="500" y2="322" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="424" y1="426" x2="500" y2="322" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="542" y1="426" x2="500" y2="322" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="300" y1="406" x2="320" y2="210" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="300" y1="406" x2="180" y2="210" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="180" y1="460" x2="300" y2="436" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+<line x1="180" y1="460" x2="180" y2="210" stroke="var(--cds-chart-axis)" stroke-width="1.2" marker-end="url(#cm1222)"></line>
+</svg></figure>
+<p>The bands in the diagram come from the Jepsen consistency map and
+from Bailis et al.’s 2014 paper on highly available transactions. They
+answer the practical question: <strong>if the network partitions, can
+every replica keep answering?</strong> Models in the top band can’t be
+“totally available”: some nodes must refuse or block. The middle band
+(causal, PRAM, read your writes) can stay available only if each client
+sticks to the same replica. The bottom band can be served by any replica
+that’s reachable at all.</p>
+<h2 id="linearizability-one-copy-in-real-time">2. Linearizability: one
+copy, in real time</h2>
+<p><strong>Linearizability</strong> (Herlihy and Wing, 1990) says every
+operation appears to take effect atomically at some instant between its
+invocation and its completion, and the order of those instants is
+consistent with real time. If write A completes before read B begins, B
+must see A or something later. The system behaves as if there were a
+single copy of the data, even though there are several replicas.</p>
+<p>This is what you need whenever correctness depends on everyone
+agreeing on “the current value”:</p>
+<ul>
+<li><strong>Compare-and-set and locks.</strong> A lock service or leader
+election that isn’t linearizable can grant the same lock twice.</li>
+<li><strong>Uniqueness constraints.</strong> “Username must be unique”
+requires that two concurrent sign-ups can’t both see “not taken.”</li>
+<li><strong>Cross-channel timing.</strong> A user uploads a photo, then
+a message queue tells a worker to resize it. If the worker reads from a
+replica that hasn’t seen the upload yet, it finds nothing. The queue
+created a real-time ordering the storage didn’t respect.</li>
+</ul>
+<p>Linearizability has two well-known costs. First,
+<strong>availability</strong>: Gilbert and Lynch’s 2002 proof of the CAP
+conjecture shows a linearizable register can’t keep accepting both reads
+and writes on both sides of a network partition. Second,
+<strong>latency</strong>: even without partitions, every operation needs
+to talk to a quorum or to a leader that knows it’s still the leader.
+That’s why Raft-based systems have special read paths (ReadIndex or
+leader leases) and why “read from the closest replica” is never
+linearizable on its own. Attiya and Welch showed in 1994 that the
+latency cost is fundamental: a linearizable read or write must take time
+proportional to network delay, whereas sequential consistency can make
+one of the two operations local.</p>
+<p>A useful mental test: <strong>would a stale read be a correctness bug
+or just a slightly old page?</strong> If it’s a bug, you probably need
+linearizability for that operation, not for the whole system.</p>
+<h2
+id="weaker-single-object-models-sequential-causal-and-session-guarantees">3.
+Weaker single-object models: sequential, causal and session
+guarantees</h2>
+<p><strong>Sequential consistency</strong> (Lamport, 1979) keeps the
+“single order that every client agrees on” but drops real time. Each
+client’s operations appear in program order, but the global order can
+place a completed write after a later read. In practice you see it in
+CPU memory models and in systems like ZooKeeper, whose reads may be
+served by a follower that is behind but never goes backwards for a given
+client.</p>
+<p><strong>Causal consistency</strong> drops the single global order
+too. It only requires that operations that are causally related appear
+in that order to everyone: if I read your comment and then reply, nobody
+sees my reply without your comment. Concurrent, unrelated operations can
+be seen in different orders by different clients. Causal consistency is
+attractive because it’s the strongest model known to be achievable while
+staying (sticky) available under partitions, and it matches what humans
+notice. Research systems such as COPS and Eiger implemented it, and
+MongoDB offers causally consistent sessions.</p>
+<p>Underneath causal sit the four <strong>session guarantees</strong>
+from the Bayou project (Terry et al., 1994). They’re the most
+practically useful vocabulary in this whole field, because they describe
+exactly the bugs users report:</p>
+<ul>
+<li><strong>Read your writes.</strong> After I update my profile, I see
+the update. Violated when the write goes to the primary and the next
+read hits a lagging replica or cache.</li>
+<li><strong>Monotonic reads.</strong> Once I’ve seen a value, I don’t
+later see an older one. Violated when successive requests are
+load-balanced across replicas at different lag: the comment count goes
+12, 14, 12.</li>
+<li><strong>Monotonic writes.</strong> My writes are applied in the
+order I made them. Violated when a retry of an old write lands after a
+newer one.</li>
+<li><strong>Writes follow reads.</strong> If I write after reading
+something, my write is ordered after what I read. Violated when a reply
+is visible on a replica that doesn’t yet have the message it replies
+to.</li>
+</ul>
+<p>The PRAM model is read-your-writes plus monotonic reads and writes.
+Causal consistency adds writes-follow-reads. The Jepsen map is explicit
+that read your writes and everything above it can be at most sticky
+available: if my session jumps to a replica that hasn’t heard of my
+write, that replica must either wait or refuse.</p>
+<h2 id="eventual-consistency-and-quorums">4. Eventual consistency and
+quorums</h2>
+<p><strong>Eventual consistency</strong>, popularised by Werner Vogels’s
+2008 essay and Amazon’s Dynamo paper (2007), promises that if writes
+stop, all replicas eventually converge to the same value. That’s all. It
+says nothing about how long “eventually” is, what you read in the
+meantime, or which of two concurrent writes wins. It’s a liveness
+property with no safety property attached, which is why Peter Bailis and
+others pushed for measuring it (“probabilistically bounded staleness”)
+rather than treating it as a binary.</p>
+<p>Dynamo-style stores make the trade-off tunable with
+<strong>quorums</strong>. With N replicas, a write waits for W
+acknowledgements and a read queries R replicas. If R + W &gt; N, every
+read quorum overlaps every write quorum, so a read contacts at least one
+replica that has the latest acknowledged write. That’s often described
+as “strong consistency,” but it isn’t linearizable on its own:</p>
+<ul>
+<li><strong>Sloppy quorums and hinted handoff</strong> let writes land
+on stand-in nodes during failures, breaking the overlap.</li>
+<li><strong>Last-write-wins by timestamp</strong> silently drops one of
+two concurrent writes, and with clock skew can drop the newer one.</li>
+<li><strong>Partial writes</strong> that reach some replicas but not W
+leave a value that some reads return and others don’t, unless reads do
+repair and the protocol is carefully designed (as in the ABD
+algorithm).</li>
+</ul>
+<p>Eventual consistency is fine, even ideal, for data where convergence
+matters more than freshness: view counts, recommendations, shopping-cart
+contents designed with merge rules, and data types designed to merge
+(CRDTs, covered in an earlier reading). It’s a poor fit wherever an
+application reads a value and then makes a decision that must not be
+based on stale data.</p>
+<h2 id="isolation-levels-what-the-standard-says-and-what-it-missed">5.
+Isolation levels: what the standard says, and what it missed</h2>
+<p>On the transactional side, the SQL-92 standard defined four isolation
+levels by the “phenomena” each one forbids:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Level</th>
+<th>Dirty read</th>
+<th>Non-repeatable read</th>
+<th>Phantom</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Read uncommitted</td>
+<td>allowed</td>
+<td>allowed</td>
+<td>allowed</td>
+</tr>
+<tr class="even">
+<td>Read committed</td>
+<td>prevented</td>
+<td>allowed</td>
+<td>allowed</td>
+</tr>
+<tr class="odd">
+<td>Repeatable read</td>
+<td>prevented</td>
+<td>prevented</td>
+<td>allowed</td>
+</tr>
+<tr class="even">
+<td>Serializable</td>
+<td>prevented</td>
+<td>prevented</td>
+<td>prevented</td>
+</tr>
+</tbody>
+</table>
+<p>In 1995, Berenson, Bernstein, Gray, Melton and the O’Neils published
+“A Critique of ANSI SQL Isolation Levels,” which showed the definitions
+were ambiguous (the English phrasing could be read strictly or loosely)
+and incomplete. Two missing anomalies matter in practice:</p>
+<ul>
+<li><strong>Lost update.</strong> Two transactions read a counter (10),
+each adds one, both write 11. One increment disappears. Read committed
+allows it.</li>
+<li><strong>Write skew.</strong> Two transactions read overlapping data,
+make decisions based on it, and write to different rows. The classic
+example: two doctors are on call, the rule is “at least one must
+remain,” each checks that the other is on call and removes themselves.
+Both commit; nobody is on call. No row was written twice, so row-level
+conflict checks don’t catch it.</li>
+</ul>
+<p>The paper also named <strong>snapshot isolation</strong> (SI), which
+many databases implemented under other names: each transaction reads
+from a consistent snapshot taken at its start, and a transaction aborts
+if it tries to write a row that a concurrent committed transaction
+already wrote (“first committer wins”). SI prevents dirty reads,
+non-repeatable reads, the ANSI phantoms and lost updates, but
+<strong>allows write skew</strong>. It therefore isn’t serializable,
+even though it passes the ANSI phenomena test under the loose
+reading.</p>
+<p>Atul Adya’s 1999 thesis replaced phenomena with dependency graphs
+between transactions, which is how modern tools reason about anomalies.
+Write-read, write-write and read-write (anti-dependency) edges form a
+graph; a cycle means the history isn’t serializable. The labels G0
+(write cycles), G1 (aborted or intermediate reads, and cycles without
+anti-dependencies) and G2 (cycles that include anti-dependencies) appear
+in Jepsen reports. Write skew is a G2 cycle.</p>
+<p>One more anomaly is worth naming: <strong>read skew</strong>. A
+transaction reads account A, a transfer moves money from A to B and
+commits, then the transaction reads B. It sees the money in neither or
+both places. Read committed allows it; snapshot isolation prevents it. A
+backup or report that runs at read committed for hours can produce
+totals that never existed.</p>
+<h2 id="what-databases-actually-give-you">6. What databases actually
+give you</h2>
+<p>The names databases use don’t map cleanly onto the theory, and the
+defaults are weaker than many people assume.</p>
+<p>In their 2014 VLDB paper, Bailis et al. surveyed 18 databases as of
+January 2013. <strong>Only 3 defaulted to serializability</strong>
+(Actian Ingres, Berkeley DB and VoltDB), and <strong>8 didn’t offer it
+at all</strong>, including Oracle 11g, SAP HANA and MemSQL. Things have
+improved since, but the default is still usually read committed or
+something similar:</p>
+<ul>
+<li><strong>PostgreSQL</strong> defaults to read committed. Its
+“repeatable read” is actually snapshot isolation, and its “serializable”
+is <strong>Serializable Snapshot Isolation</strong> (SSI, Ports and
+Grittner, VLDB 2012), which runs snapshot isolation and tracks
+read-write dependencies to abort transactions that could form a
+dangerous structure. Serializable transactions can fail with SQLSTATE
+40001 and must be retried.</li>
+<li><strong>MySQL InnoDB</strong> defaults to repeatable read, but plain
+reads use a snapshot while <code>SELECT ... FOR UPDATE</code> and writes
+act on the latest committed version, so a transaction can see behaviour
+that matches neither textbook definition. It offers serializable by
+turning plain reads into shared-locking reads.</li>
+<li><strong>Oracle’s</strong> “serializable” level is snapshot
+isolation, so it allows write skew.</li>
+<li><strong>SQL Server</strong> defaults to locking read committed, with
+optional snapshot-based levels (<code>READ_COMMITTED_SNAPSHOT</code>,
+<code>SNAPSHOT</code>) and a lock-based serializable.</li>
+</ul>
+<p>Implementations also have bugs. In June 2020, Jepsen’s analysis of
+PostgreSQL 12.3 found <strong>G2-item anomalies under serializable
+isolation</strong> during normal operation: six cases in one two-minute
+test run. The cause, diagnosed by Peter Geoghegan, was that with three
+concurrent transactions the conflict-detection code could confuse an
+updating transaction’s ID with the one that created a tuple. The bug
+existed in every supported version and was fixed in the next minor
+releases. The same analysis pointed out that Postgres’s “repeatable
+read” is snapshot isolation and asked the docs to say so. If a
+20-year-old, well-tested database had this bug, testing your own
+assumptions is worth it.</p>
+<h2 id="strict-serializability-and-the-systems-that-offer-it">7. Strict
+serializability and the systems that offer it</h2>
+<p>Serializability alone doesn’t mention real time. A serializable
+database is allowed to order your transaction before one that committed
+an hour earlier, as long as some serial order explains the results. In
+practice single-node databases don’t do that, but replicated ones can: a
+read-only transaction served from a lagging replica can be serializable
+and still stale.</p>
+<p><strong>Strict serializability</strong> adds the real-time
+constraint: if transaction T1 commits before T2 starts, T2 is ordered
+after T1. Google calls it <strong>external consistency</strong> in the
+Spanner paper, and Spanner achieves it with TrueTime and commit wait, as
+covered in an earlier reading on this site. FoundationDB, and systems
+built on deterministic ordering such as Calvin-derived designs, also
+provide it. CockroachDB provides serializability and handles clock
+uncertainty with read restarts rather than commit wait, which gives it a
+weaker real-time guarantee than Spanner’s for unrelated
+transactions.</p>
+<p>For most applications, the difference between serializable and strict
+serializable only shows up across channels: a client commits, tells
+another client out of band (“done!”), and the second client reads from
+somewhere that hasn’t caught up. That’s the same shape as the
+photo-resize example in section 2, and it’s common in microservice
+architectures where events and reads take different paths.</p>
+<h2 id="what-popular-managed-services-promise">8. What popular managed
+services promise</h2>
+<p>Reading the documentation carefully pays off, because the default is
+often not the strongest option, and the strong option is often
+limited.</p>
+<ul>
+<li><strong>Amazon S3</strong> was eventually consistent for overwrites
+and listings for most of its history: after a PUT, there was a window
+where the new data was durable but not visible to every GET or LIST.
+Since <strong>December 2020</strong>, S3 provides strong
+read-after-write consistency for GET, PUT and LIST, including metadata
+and tag changes, for all objects in all regions, at no extra cost. Tools
+such as S3Guard and EMRFS Consistent View existed only to paper over the
+old behaviour, and are now unnecessary.</li>
+<li><strong>DynamoDB</strong> reads are <strong>eventually consistent by
+default</strong>. Setting <code>ConsistentRead</code> gives strongly
+consistent reads on tables and local secondary indexes, at <strong>twice
+the read cost</strong>, and it’s not available on global secondary
+indexes or streams, which are always eventually consistent. Global
+tables replicate across regions asynchronously by default (typically
+within a second); the newer multi-region strong consistency mode
+replicates writes synchronously so that strongly consistent reads in any
+replica region return the latest version.</li>
+<li><strong>Read replicas</strong> for Postgres or MySQL in RDS, Aurora
+or anywhere else are asynchronous unless configured otherwise. Reading
+from them is eventual consistency with no bound, though usually
+milliseconds to seconds.</li>
+<li><strong>Caches</strong> are the most common source of weak
+consistency nobody chose. A cache-aside layer in front of a linearizable
+database gives you, at best, eventual consistency with TTL-bounded
+staleness, and without care for races (the read-old,
+write-cache-after-invalidate problem) it gives you permanently stale
+entries.</li>
+</ul>
+<p>The pattern is the same everywhere: the system offers the strong
+guarantee for some operations and paths, and the weaker one for others.
+Your application’s effective consistency is the weakest model on the
+path a request actually takes.</p>
+<h2 id="getting-the-guarantee-you-need-per-operation">9. Getting the
+guarantee you need, per operation</h2>
+<p>You almost never need one model for the whole system. You need the
+right model for each operation, and a few patterns cover most cases.</p>
+<p><strong>Read your writes without making everything
+strong.</strong></p>
+<ul>
+<li>After a write, route that user’s reads to the primary for a short
+window (a cookie or session flag with a timestamp).</li>
+<li>Return a token after the write (a log sequence number, a commit
+timestamp, a DynamoDB-style version) and have replicas wait until
+they’ve applied at least that position before serving the read. Postgres
+exposes replay LSNs on replicas; some proxies and ORMs implement this as
+“causal reads.”</li>
+<li>Update the client-side state optimistically from the write response,
+so the UI doesn’t depend on a read at all.</li>
+</ul>
+<p><strong>Monotonic reads.</strong> Pin a session to one replica
+(sticky load balancing by user ID), or carry the highest-seen version in
+the session and refuse to serve anything older.</p>
+<p><strong>Prevent lost updates.</strong></p>
+<ul>
+<li>Use atomic operations in the database:
+<code>UPDATE accounts SET balance = balance - 10 WHERE id = ? AND balance &gt;= 10</code>
+rather than read-modify-write in the application.</li>
+<li>Use <strong>conditional writes</strong> (compare-and-set): an ETag
+with <code>If-Match</code>, a version column checked in the
+<code>WHERE</code> clause, DynamoDB condition expressions.</li>
+<li>Lock explicitly with <code>SELECT ... FOR UPDATE</code> when the
+logic must run in the application.</li>
+</ul>
+<p><strong>Prevent write skew.</strong></p>
+<ul>
+<li>Run the transaction at serializable (Postgres SSI, or a lock-based
+serializable level) and retry on serialization failures.</li>
+<li><strong>Materialise the conflict</strong>: make the invariant depend
+on a row that both transactions must write. For on-call, lock a
+per-shift row; for room booking, insert into a table with a unique or
+exclusion constraint per time slot.</li>
+<li>Push the invariant into a constraint the database enforces (unique
+index, exclusion constraint, foreign key).</li>
+</ul>
+<p><strong>Uniqueness and leadership.</strong> Use a linearizable
+primitive: a unique index on the primary, a consensus-backed store such
+as etcd, ZooKeeper or Spanner, or a conditional write on a single-leader
+key. Combine with fencing tokens if a holder can pause (covered in the
+distributed locks reading).</p>
+<p><strong>Cross-service ordering.</strong> If a consumer must see the
+producer’s write, either include the data in the event, have the
+consumer read from the primary or wait for a version, or publish the
+event via an outbox in the same transaction so it can’t overtake the
+write.</p>
+<p><strong>Know your retry story.</strong> Stronger isolation turns some
+anomalies into errors. Serializable transactions abort, conditional
+writes fail and leaders refuse stale reads. Code that doesn’t retry
+these correctly, with idempotency for anything with external side
+effects, just moves the bug.</p>
+<p><strong>Test the assumption.</strong> Jepsen and its checker Elle
+look for cycles in histories produced under faults. You don’t need a
+full Jepsen setup to benefit: write a property test that runs concurrent
+transfers or bookings against a real database at your chosen isolation
+level and checks the invariant afterwards. Write skew and lost updates
+show up within seconds when they’re possible.</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>“Consistent” means different things in ACID, CAP and casual use.
+Name the model: linearizable, serializable, snapshot isolation, read
+your writes.</li>
+<li>Single-object models range from linearizable (real-time single copy)
+through sequential and causal down to the Bayou session guarantees and
+eventual consistency.</li>
+<li>Transactional models range from strict serializable through
+serializable, snapshot isolation and repeatable read down to read
+committed. Strict serializable is the meeting point of both
+families.</li>
+<li>Linearizability and anything at or above snapshot isolation or
+sequential consistency can’t stay available in a partition; causal and
+read your writes need sticky sessions; weaker models can be served by
+any replica.</li>
+<li>ANSI’s phenomena missed lost updates and write skew. Snapshot
+isolation prevents the first but allows the second. Postgres “repeatable
+read” and Oracle “serializable” are snapshot isolation.</li>
+<li>Defaults are weak: in 2013 only 3 of 18 surveyed databases defaulted
+to serializable. Even Postgres’s serializable had a G2 bug found by
+Jepsen in 2020.</li>
+<li>Managed services mix models: S3 has been strongly consistent since
+December 2020; DynamoDB defaults to eventual reads, charges double for
+strong ones and can’t do them on GSIs.</li>
+<li>Choose per operation: session tokens for read your writes,
+conditional writes for lost updates, serializable or materialised
+conflicts for write skew, consensus for uniqueness and leadership, and
+always a retry plan.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Think of a bug report in your product where a user “saw old data” or
+“lost an edit.” Which named anomaly was it (stale read, read-your-writes
+failure, non-monotonic read, lost update, write skew), and which layer
+caused it: replica, cache, or isolation level?</li>
+<li>Your service runs on Postgres at the default read committed level.
+Find one piece of logic that reads a value, decides something, then
+writes. Is it vulnerable to lost update or write skew? How would you fix
+it: atomic update, conditional write, <code>FOR UPDATE</code>,
+serializable, or a constraint?</li>
+<li>A product manager asks for “strong consistency” across regions for a
+feature. What questions would you ask to find out which model they
+actually need, and what latency would each answer cost?</li>
+<li>Why can read your writes be provided with sticky sessions during a
+partition, but linearizability can’t? What happens to a sticky session
+when its replica fails?</li>
+<li>Where in your architecture does an event take a different path than
+the data it describes (for example, a queue message and a database
+replica)? How do consumers avoid reading before the write is
+visible?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Jepsen, “Consistency Models” map and model pages (hierarchy and
+availability classes). https://jepsen.io/consistency/models</li>
+<li>Peter Bailis, Aaron Davidson, Alan Fekete, Ali Ghodsi, Joseph M.
+Hellerstein, Ion Stoica, “Highly Available Transactions: Virtues and
+Limitations”, VLDB 2014 (database isolation survey, HAT-achievable
+models, latency measurements).
+https://www.vldb.org/pvldb/vol7/p181-bailis.pdf</li>
+<li>Kyle Kingsbury, “Jepsen: PostgreSQL 12.3”, June 2020.
+https://jepsen.io/analyses/postgresql-12.3</li>
+<li>Maurice Herlihy and Jeannette Wing, “Linearizability: A Correctness
+Condition for Concurrent Objects”, TOPLAS 1990.</li>
+<li>Leslie Lamport, “How to Make a Multiprocessor Computer That
+Correctly Executes Multiprocess Programs”, IEEE Transactions on
+Computers, 1979.</li>
+<li>Hal Berenson, Phil Bernstein, Jim Gray, Jim Melton, Elizabeth
+O’Neil, Patrick O’Neil, “A Critique of ANSI SQL Isolation Levels”,
+SIGMOD 1995.</li>
+<li>Atul Adya, “Weak Consistency: A Generalized Theory and Optimistic
+Implementations for Distributed Transactions”, MIT PhD thesis,
+1999.</li>
+<li>Douglas Terry et al., “Session Guarantees for Weakly Consistent
+Replicated Data”, PDIS 1994.</li>
+<li>Seth Gilbert and Nancy Lynch, “Brewer’s Conjecture and the
+Feasibility of Consistent, Available, Partition-Tolerant Web Services”,
+2002; Hagit Attiya and Jennifer Welch, “Sequential Consistency versus
+Linearizability”, TOCS 1994.</li>
+<li>Werner Vogels, “Eventually Consistent”, ACM Queue 2008; DeCandia et
+al., “Dynamo”, SOSP 2007.</li>
+<li>Dan Ports and Kevin Grittner, “Serializable Snapshot Isolation in
+PostgreSQL”, VLDB 2012; PostgreSQL documentation, “Transaction
+Isolation”.</li>
+<li>AWS News Blog, “Amazon S3 Update – Strong Read-After-Write
+Consistency”, December 2020.
+https://aws.amazon.com/blogs/aws/amazon-s3-update-strong-read-after-write-consistency/</li>
+<li>Amazon DynamoDB Developer Guide, “DynamoDB read consistency”.
+https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html</li>
+<li>Martin Kleppmann, <em>Designing Data-Intensive Applications</em>,
+chapters 5, 7 and 9.</li>
+<li>Earlier readings on this site: Spanner and TrueTime, Raft, CRDTs,
+Postgres MVCC, distributed locks, caching at scale, replication and
+failover.</li>
+</ul>
+<p><em>Verification note: the Jepsen availability classes, the Bailis et
+al. survey figures and HAT classifications, the Jepsen PostgreSQL 12.3
+findings, S3’s December 2020 change and DynamoDB’s read consistency
+rules and cost ratio were checked against the sources above today.
+Definitions and history from the classic papers (Lamport, Herlihy and
+Wing, Berenson et al., Adya, Terry et al., Gilbert and Lynch, Attiya and
+Welch), the MySQL, Oracle and SQL Server behaviour, and the CockroachDB
+comparison are from memory and the cited book rather than re-checked
+today. The per-operation patterns are my synthesis.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/distributed-systems.html">Distributed Systems</a><a class="chip" href="/topics/databases.html">Databases</a></div>
+          <div class="daynav"><a href="/reading/linux-containers-internals.html"><div class="kicker">← Older · Dec 21</div><div class="t">Containers under the hood: namespaces, cgroups, overlayfs and runc</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
