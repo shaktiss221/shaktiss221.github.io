@@ -1,0 +1,70 @@
+<svg viewBox="0 0 760 452" role="img" aria-label="Magic Pocket architecture. Dropbox app servers put and get blocks by SHA-256 hash through Frontends in a zone. Frontends look up the Block Index, a sharded MySQL map from hash to cell and bucket, then use the cell's Replication Table to find the storage nodes (OSDs) for a volume. Each cell has a Master for repair and garbage collection that stays off the data path, and Volume Managers that move and erasure code volumes. Every put is replicated asynchronously to a second zone with the same structure. Bottom: a block of up to 4 MB goes into a 1 GB bucket, open volumes are replicated, closed volumes are erasure coded, and cold data is split across three regions." font-size="13"><defs><marker id="mp1223" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Magic Pocket: an immutable block store split into zones and cells</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Metadata lives in MySQL, bytes live on dense storage nodes, and the cell Master is kept off the request path.</text>
+<rect x="44" y="64" width="436" height="30" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="262.0" y="83.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Dropbox app servers: put / get block by SHA-256 hash</text>
+<rect x="24" y="106" width="476" height="268" rx="10" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.5" stroke-width="1"></rect>
+<text x="36" y="124" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Zone (e.g. US West)</text>
+<rect x="44" y="132" width="170" height="40" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="129.0" y="149.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Frontends</text>
+<text x="129.0" y="164.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">route puts and gets</text>
+<rect x="254" y="132" width="226" height="40" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="367.0" y="149.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Block Index (sharded MySQL)</text>
+<text x="367.0" y="164.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">hash → cell, bucket, checksum</text>
+<rect x="36" y="186" width="452" height="178" rx="10" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.5" stroke-width="1"></rect>
+<text x="48" y="204" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)"></text>
+<text x="476" y="204" text-anchor="end" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Cell (around 50 PB raw at launch)</text>
+<rect x="110" y="214" width="190" height="40" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="205.0" y="231.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Replication Table</text>
+<text x="205.0" y="246.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">bucket → volume → OSDs</text>
+<rect x="314" y="214" width="162" height="40" rx="7" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="395.0" y="231.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Master</text>
+<text x="395.0" y="246.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">repair, GC; off data path</text>
+<rect x="52" y="284" width="96" height="44" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="100.0" y="303.0" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">OSD</text>
+<text x="100.0" y="318.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">~100 disks</text>
+<rect x="158" y="284" width="96" height="44" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="206.0" y="303.0" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">OSD</text>
+<text x="206.0" y="318.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">~100 disks</text>
+<rect x="264" y="284" width="96" height="44" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="312.0" y="303.0" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">OSD</text>
+<text x="312.0" y="318.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">~100 disks</text>
+<rect x="370" y="284" width="96" height="44" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="418.0" y="303.0" text-anchor="middle" font-size="11" font-weight="600" fill="var(--cds-text-primary)">OSD</text>
+<text x="418.0" y="318.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">~100 disks</text>
+<text x="262" y="350" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">Volume Managers run on the OSD hosts: move volumes, erasure code closed ones</text>
+<line x1="180" y1="96" x2="180" y2="130" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#mp1223)"></line>
+<line x1="214" y1="152" x2="252" y2="152" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#mp1223)"></line>
+<line x1="160" y1="174" x2="190" y2="212" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#mp1223)"></line>
+<line x1="72" y1="174" x2="72" y2="282" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#mp1223)"></line>
+<text x="76" y="272" font-size="9.5" fill="var(--cds-text-secondary)">store, fsync</text>
+<rect x="520" y="106" width="216" height="268" rx="10" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.5" stroke-width="1"></rect>
+<text x="532" y="124" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Second zone (Central or East)</text>
+<rect x="540" y="136" width="176" height="34" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="628.0" y="157.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Frontends</text>
+<rect x="540" y="182" width="176" height="34" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="628.0" y="203.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Block Index</text>
+<rect x="540" y="228" width="176" height="34" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="628.0" y="249.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Cells and OSDs</text>
+<text x="628" y="290" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">same structure; every block</text>
+<text x="628" y="304" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">lives in at least two zones</text>
+<path d="M500,245 L538,245" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#mp1223)"></path>
+<text x="628" y="330" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">cross-zone replication is async,</text>
+<text x="628" y="344" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">usually within one second</text>
+<text x="24" y="398" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Data lifecycle</text>
+<rect x="24" y="406" width="166" height="40" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="107.0" y="423.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">block</text>
+<text x="107.0" y="438.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">≤ 4 MB, compressed, encrypted</text>
+<line x1="190" y1="426" x2="204" y2="426" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#mp1223)"></line>
+<rect x="206" y="406" width="166" height="40" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="289.0" y="423.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">bucket</text>
+<text x="289.0" y="438.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">1 GB of blocks, open</text>
+<line x1="372" y1="426" x2="386" y2="426" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#mp1223)"></line>
+<rect x="388" y="406" width="166" height="40" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="471.0" y="423.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">volume closed</text>
+<text x="471.0" y="438.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">erasure coded (RS 6+3)</text>
+<line x1="554" y1="426" x2="568" y2="426" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#mp1223)"></line>
+<rect x="570" y="406" width="166" height="40" rx="7" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="653.0" y="423.0" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">cold tier</text>
+<text x="653.0" y="438.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">2+1 fragments, 3 regions</text>
+</svg>
