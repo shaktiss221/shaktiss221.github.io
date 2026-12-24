@@ -1,0 +1,75 @@
+<svg viewBox="0 0 760 430" role="img" aria-label="Notification pipeline. Product events go onto a queue. A fan-out stage resolves recipients, and a decision stage applies preferences, presence, deduplication, rate limits, quiet hours and batching. A channel router sends each surviving notification to the in-app inbox and to per-channel senders for APNs, FCM, Web Push, email and SMS, which deliver to devices. Feedback flows back: invalid tokens are removed from the device registry, and delivery and open events feed tracing and analytics." font-size="13"><defs><marker id="nt1224" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">A notification system is a pipeline that mostly decides not to send</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Each stage is asynchronous and idempotent; the platform push services at the end are best-effort and outside your control.</text>
+<rect x="24" y="72" width="120" height="128" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="84.0" y="92" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Product events</text>
+<text x="84.0" y="109" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">message posted</text>
+<text x="84.0" y="123" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">order shipped</text>
+<text x="84.0" y="137" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">price alert</text>
+<text x="84.0" y="151" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">idempotency key</text>
+<rect x="164" y="72" width="130" height="128" rx="7" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="229.0" y="92" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Queue + fan-out</text>
+<text x="229.0" y="109" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">resolve recipients</text>
+<text x="229.0" y="123" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">@channel → 100k+ users</text>
+<text x="229.0" y="137" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">chunked jobs</text>
+<text x="229.0" y="151" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">per-tenant fairness</text>
+<rect x="314" y="72" width="170" height="128" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="399.0" y="92" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Decide</text>
+<text x="399.0" y="109" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">preferences, mutes</text>
+<text x="399.0" y="123" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">presence: active elsewhere?</text>
+<text x="399.0" y="137" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">dedupe, collapse, rate limit</text>
+<text x="399.0" y="151" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">quiet hours, digests</text>
+<text x="399.0" y="165" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">priority, expiry</text>
+<rect x="504" y="72" width="100" height="128" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="554.0" y="92" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Route</text>
+<text x="554.0" y="109" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">in-app inbox</text>
+<text x="554.0" y="123" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">push</text>
+<text x="554.0" y="137" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">email / SMS</text>
+<text x="554.0" y="151" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">per user's</text>
+<text x="554.0" y="165" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">settings</text>
+<line x1="144" y1="136.0" x2="162" y2="136.0" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<line x1="294" y1="136.0" x2="312" y2="136.0" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<line x1="484" y1="136.0" x2="502" y2="136.0" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="628" y="64" width="108" height="26" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="682" y="76" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">APNs</text>
+<text x="682" y="86" text-anchor="middle" font-size="8.5" fill="var(--cds-text-secondary)">HTTP/2, 4 KB</text>
+<line x1="604" y1="136.0" x2="626" y2="77" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="628" y="94" width="108" height="26" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="682" y="106" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">FCM</text>
+<text x="682" y="116" text-anchor="middle" font-size="8.5" fill="var(--cds-text-secondary)">HTTP v1, OAuth</text>
+<line x1="604" y1="136.0" x2="626" y2="107" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="628" y="124" width="108" height="26" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="682" y="136" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Web Push</text>
+<text x="682" y="146" text-anchor="middle" font-size="8.5" fill="var(--cds-text-secondary)">RFC 8030/8291</text>
+<line x1="604" y1="136.0" x2="626" y2="137" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="628" y="154" width="108" height="26" rx="6" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="682" y="166" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Email</text>
+<text x="682" y="176" text-anchor="middle" font-size="8.5" fill="var(--cds-text-secondary)">provider API</text>
+<line x1="604" y1="136.0" x2="626" y2="167" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="628" y="184" width="108" height="26" rx="6" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="682" y="196" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">SMS</text>
+<text x="682" y="206" text-anchor="middle" font-size="8.5" fill="var(--cds-text-secondary)">provider API</text>
+<line x1="604" y1="136.0" x2="626" y2="197" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="530" y="232" width="206" height="44" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="633.0" y="252" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Devices, inboxes, phones</text>
+<text x="633.0" y="269" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">best-effort; may be reordered, dropped</text>
+<line x1="682" y1="214" x2="682" y2="230" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="24" y="300" width="250" height="58" rx="7" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="149.0" y="320" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Device token registry</text>
+<text x="149.0" y="337" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">per user, per app, per platform</text>
+<text x="149.0" y="351" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">delete on 410 / UNREGISTERED</text>
+<rect x="294" y="300" width="210" height="58" rx="7" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="399.0" y="320" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Tracing + analytics</text>
+<text x="399.0" y="337" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">trigger → sent → received</text>
+<text x="399.0" y="351" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">→ opened; one trace id</text>
+<rect x="524" y="300" width="212" height="58" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="630.0" y="320" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Feedback to decisions</text>
+<text x="630.0" y="337" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">opens, dismissals, unsubscribes</text>
+<text x="630.0" y="351" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">tune volume per user</text>
+<path d="M620,278 L620,292 L150,292 L150,298" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#nt1224)"></path>
+<line x1="640" y1="278" x2="640" y2="298" stroke="var(--cds-chart-axis)" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#nt1224)"></line>
+<path d="M600,278 L600,288 L400,288 L400,298" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#nt1224)"></path>
+<path d="M524,330 L512,330 L512,212 L400,212 L400,202" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#nt1224)"></path>
+<text x="24" y="390" font-size="11" fill="var(--cds-text-secondary)">Solid arrows: the send path. Dashed arrows: feedback. The decision stage reads the token registry and preferences on every notification.</text>
+<text x="24" y="408" font-size="11" fill="var(--cds-text-secondary)">Most of the engineering is in the middle two boxes; the senders are thin, rate-limited clients of services you don't control.</text>
+</svg>

@@ -1,0 +1,709 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Designing a notification system: push, fan-out and deciding not to send · The Daily Commit</title>
+  <meta name="description" content="How production notification systems work, from a product event to a buzz on someone&#x27;s phone. Covers the pipeline (events, fan-out, decision, routing, senders, feedback), how APNs, FCM and Web Push actually behave (HTTP/2, payload limits, priorities, collapse IDs, storage, token auth, the FCM HTTP v1 migration), the device token registry and its lifecycle, fan-out for large audiences and per-tenant fairness, the decision engine (preferences, presence, dedupe, rate limits, quiet hours, digests, expiry), payload content and privacy, retries and error handling per provider response, the in-app inbox as source of truth, end-to-end tracing (Slack&#x27;s notification tracing and 2026 preferences rebuild), email and SMS specifics, and a build checklist.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Designing a notification system: push, fan-out and deciding not to send</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>21 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#the-shape-of-the-system">The shape of the system</a><a href="#the-platform-push-services">The platform push services</a><a href="#the-device-token-registry">The device token registry</a><a href="#fan-out-at-scale">Fan-out at scale</a><a href="#the-decision-engine-when-not-to-send">The decision engine:
+when not to send</a><a href="#content-payloads-and-privacy">Content, payloads and
+privacy</a><a href="#delivery-retries-and-errors">Delivery, retries and
+errors</a><a href="#observability-tracing-a-notification">Observability: tracing
+a notification</a><a href="#email-and-sms-are-different-animals">Email and SMS are
+different animals</a><a href="#build-or-buy">Build or buy</a><a href="#a-checklist">A checklist</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 21 min left</div>
+      </nav>
+      <article class="article" data-slug="notification-systems" data-minutes="21">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/messaging.html">Messaging</a> · December 24, 2026 · 21 min</div>
+        <h1>Designing a notification system: push, fan-out and deciding not to send</h1>
+        <p class="dek">How production notification systems work, from a product event to a buzz on someone&#x27;s phone. Covers the pipeline (events, fan-out, decision, routing, senders, feedback), how APNs, FCM and Web Push actually behave (HTTP/2, payload limits, priorities, collapse IDs, storage, token auth, the FCM HTTP v1 migration), the device token registry and its lifecycle, fan-out for large audiences and per-tenant fairness, the decision engine (preferences, presence, dedupe, rate limits, quiet hours, digests, expiry), payload content and privacy, retries and error handling per provider response, the in-app inbox as source of truth, end-to-end tracing (Slack&#x27;s notification tracing and 2026 preferences rebuild), email and SMS specifics, and a build checklist.</p>
+<p>Notifications look like the simplest feature in a product: something
+happens, you tell the user. In practice they are a distributed system
+with three hard parts. First, <strong>fan-out</strong>: one event, such
+as an <code>@channel</code> message in a large workspace, can mean
+hundreds of thousands of recipients within seconds. Second, <strong>the
+decision</strong>: for each recipient, should this notification be sent
+at all, now or later, on which device, and merged with what? Third,
+<strong>the last mile</strong> runs through Apple’s and Google’s push
+services, which are best-effort, reorder and drop messages, and change
+their APIs on their own schedule. Get any of it wrong and users either
+miss things that matter or turn notifications off entirely. Slack has
+written that notification problems were one of its top three drivers of
+customer support tickets, with the lowest satisfaction scores and the
+longest resolution times of any category. This reading walks through how
+a good notification system is built, stage by stage, and what the
+platform services actually promise.</p>
+<h2 id="the-shape-of-the-system">1. The shape of the system</h2>
+<p>Almost every mature notification system has the same stages, whatever
+it’s called internally:</p>
+<ol type="1">
+<li><strong>Trigger.</strong> A product event happens: a message is
+posted, an order ships, a price crosses a threshold. The producing
+service emits an event with an idempotency key, ideally through an
+outbox so the notification can’t fire for a transaction that rolled
+back.</li>
+<li><strong>Fan-out.</strong> Work out who could be notified: the
+channel’s members, the document’s collaborators, the followers of an
+account. This is where one event becomes many jobs.</li>
+<li><strong>Decide.</strong> For each recipient, apply preferences,
+mutes, presence, deduplication, rate limits, quiet hours and batching
+rules. Most candidate notifications should die here.</li>
+<li><strong>Render and route.</strong> Build the content (localised,
+with a deep link) and choose the channels: in-app inbox, mobile push,
+web push, email, SMS.</li>
+<li><strong>Send.</strong> Thin, rate-limited clients talk to APNs, FCM,
+Web Push services, an email provider or an SMS gateway.</li>
+<li><strong>Feedback.</strong> Provider responses (invalid tokens,
+throttling), delivery and open events, unsubscribes and dismissals flow
+back to the token registry, the decision logic and analytics.</li>
+</ol>
+<figure class="diagram"><svg viewBox="0 0 760 430" role="img" aria-label="Notification pipeline. Product events go onto a queue. A fan-out stage resolves recipients, and a decision stage applies preferences, presence, deduplication, rate limits, quiet hours and batching. A channel router sends each surviving notification to the in-app inbox and to per-channel senders for APNs, FCM, Web Push, email and SMS, which deliver to devices. Feedback flows back: invalid tokens are removed from the device registry, and delivery and open events feed tracing and analytics." font-size="13"><defs><marker id="nt1224" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">A notification system is a pipeline that mostly decides not to send</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Each stage is asynchronous and idempotent; the platform push services at the end are best-effort and outside your control.</text>
+<rect x="24" y="72" width="120" height="128" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="84.0" y="92" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Product events</text>
+<text x="84.0" y="109" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">message posted</text>
+<text x="84.0" y="123" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">order shipped</text>
+<text x="84.0" y="137" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">price alert</text>
+<text x="84.0" y="151" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">idempotency key</text>
+<rect x="164" y="72" width="130" height="128" rx="7" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="229.0" y="92" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Queue + fan-out</text>
+<text x="229.0" y="109" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">resolve recipients</text>
+<text x="229.0" y="123" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">@channel → 100k+ users</text>
+<text x="229.0" y="137" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">chunked jobs</text>
+<text x="229.0" y="151" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">per-tenant fairness</text>
+<rect x="314" y="72" width="170" height="128" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="399.0" y="92" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Decide</text>
+<text x="399.0" y="109" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">preferences, mutes</text>
+<text x="399.0" y="123" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">presence: active elsewhere?</text>
+<text x="399.0" y="137" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">dedupe, collapse, rate limit</text>
+<text x="399.0" y="151" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">quiet hours, digests</text>
+<text x="399.0" y="165" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">priority, expiry</text>
+<rect x="504" y="72" width="100" height="128" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="554.0" y="92" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Route</text>
+<text x="554.0" y="109" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">in-app inbox</text>
+<text x="554.0" y="123" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">push</text>
+<text x="554.0" y="137" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">email / SMS</text>
+<text x="554.0" y="151" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">per user's</text>
+<text x="554.0" y="165" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">settings</text>
+<line x1="144" y1="136.0" x2="162" y2="136.0" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<line x1="294" y1="136.0" x2="312" y2="136.0" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<line x1="484" y1="136.0" x2="502" y2="136.0" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="628" y="64" width="108" height="26" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="682" y="76" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">APNs</text>
+<text x="682" y="86" text-anchor="middle" font-size="8.5" fill="var(--cds-text-secondary)">HTTP/2, 4 KB</text>
+<line x1="604" y1="136.0" x2="626" y2="77" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="628" y="94" width="108" height="26" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="682" y="106" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">FCM</text>
+<text x="682" y="116" text-anchor="middle" font-size="8.5" fill="var(--cds-text-secondary)">HTTP v1, OAuth</text>
+<line x1="604" y1="136.0" x2="626" y2="107" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="628" y="124" width="108" height="26" rx="6" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="682" y="136" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Web Push</text>
+<text x="682" y="146" text-anchor="middle" font-size="8.5" fill="var(--cds-text-secondary)">RFC 8030/8291</text>
+<line x1="604" y1="136.0" x2="626" y2="137" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="628" y="154" width="108" height="26" rx="6" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="682" y="166" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Email</text>
+<text x="682" y="176" text-anchor="middle" font-size="8.5" fill="var(--cds-text-secondary)">provider API</text>
+<line x1="604" y1="136.0" x2="626" y2="167" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="628" y="184" width="108" height="26" rx="6" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="682" y="196" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">SMS</text>
+<text x="682" y="206" text-anchor="middle" font-size="8.5" fill="var(--cds-text-secondary)">provider API</text>
+<line x1="604" y1="136.0" x2="626" y2="197" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="530" y="232" width="206" height="44" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="633.0" y="252" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Devices, inboxes, phones</text>
+<text x="633.0" y="269" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">best-effort; may be reordered, dropped</text>
+<line x1="682" y1="214" x2="682" y2="230" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#nt1224)"></line>
+<rect x="24" y="300" width="250" height="58" rx="7" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="149.0" y="320" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Device token registry</text>
+<text x="149.0" y="337" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">per user, per app, per platform</text>
+<text x="149.0" y="351" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">delete on 410 / UNREGISTERED</text>
+<rect x="294" y="300" width="210" height="58" rx="7" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="399.0" y="320" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Tracing + analytics</text>
+<text x="399.0" y="337" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">trigger → sent → received</text>
+<text x="399.0" y="351" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">→ opened; one trace id</text>
+<rect x="524" y="300" width="212" height="58" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="630.0" y="320" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Feedback to decisions</text>
+<text x="630.0" y="337" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">opens, dismissals, unsubscribes</text>
+<text x="630.0" y="351" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">tune volume per user</text>
+<path d="M620,278 L620,292 L150,292 L150,298" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#nt1224)"></path>
+<line x1="640" y1="278" x2="640" y2="298" stroke="var(--cds-chart-axis)" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#nt1224)"></line>
+<path d="M600,278 L600,288 L400,288 L400,298" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#nt1224)"></path>
+<path d="M524,330 L512,330 L512,212 L400,212 L400,202" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#nt1224)"></path>
+<text x="24" y="390" font-size="11" fill="var(--cds-text-secondary)">Solid arrows: the send path. Dashed arrows: feedback. The decision stage reads the token registry and preferences on every notification.</text>
+<text x="24" y="408" font-size="11" fill="var(--cds-text-secondary)">Most of the engineering is in the middle two boxes; the senders are thin, rate-limited clients of services you don't control.</text>
+</svg></figure>
+<p>Two principles hold the whole thing together. <strong>Every stage is
+asynchronous and idempotent</strong>: each step can be retried without
+the user getting two buzzes. And <strong>the in-app state is the source
+of truth</strong>: a push is a hint that something changed, not the
+record of it. If a push is lost, the user should still see the item when
+they open the app.</p>
+<h2 id="the-platform-push-services">2. The platform push services</h2>
+<p>You don’t connect to phones directly. iOS devices keep one persistent
+connection to Apple Push Notification service (APNs), Android devices
+with Google Play services keep one to Firebase Cloud Messaging (FCM),
+and browsers keep one to their vendor’s push service. Your server hands
+a message to the platform service, which delivers it when it can.
+Understanding exactly what each one promises explains a lot of “why
+didn’t I get that?” bugs.</p>
+<h3 id="apns">APNs</h3>
+<p>Apple’s documentation describes the provider API in detail:</p>
+<ul>
+<li><strong>Transport.</strong> HTTP/2 over TLS 1.2 or later, to
+<code>api.push.apple.com</code> (or the sandbox host for development
+builds). One request per notification,
+<code>POST /3/device/&lt;device_token&gt;</code>. You can open multiple
+connections and many concurrent streams per connection; Apple asks you
+to reuse connections “for many hours to days,” resolve DNS freshly
+before each new connection, and spread bursts across connections. The
+old binary protocol stopped working on 31 March 2021.</li>
+<li><strong>Authentication.</strong> Either a provider certificate
+(which expires and must be rotated) or <strong>token-based
+authentication</strong>: a JWT signed with a key from your developer
+account, sent as <code>authorization: bearer</code>. Token auth supports
+every push type and doesn’t expire yearly like certificates, so most
+teams use it. The JWT itself must be regenerated periodically (Apple’s
+guidance is roughly hourly), and APNs rejects tokens that are refreshed
+too often.</li>
+<li><strong>Payload.</strong> JSON, uncompressed, <strong>at most 4 KB
+(4096 bytes)</strong>, or 5 KB for VoIP pushes. That’s small: a
+notification carries a title, body, badge count and a few IDs, not the
+content itself.</li>
+<li><strong>Headers that matter.</strong> <code>apns-push-type</code>
+(alert, background, voip, liveactivity and others) must match the
+payload. <code>apns-priority</code> is 10 to send immediately, 5 to send
+based on the device’s power state, or 1 to prioritise power over
+everything and never wake the device; background pushes must use 5.
+<code>apns-expiration</code> says how long APNs should keep trying (0
+means try once and don’t store). <code>apns-collapse-id</code>, up to 64
+bytes, makes a new notification replace an earlier one with the same ID
+on the device. <code>apns-id</code> is a UUID you set for tracing.</li>
+<li><strong>Delivery semantics.</strong> Apple calls APNs “a best-effort
+service” that “may reorder notifications you send to the same device
+token.” If the device is offline, APNs stores notifications for up to 30
+days depending on expiration, but <strong>stores only one notification
+per app</strong> per device: if you send five while the phone is off, it
+usually gets the latest. Low-priority pushes may be batched, throttled
+or not delivered at all depending on how the user uses your app and the
+device’s power state.</li>
+<li><strong>Responses.</strong> Each request gets a status. 200 means
+APNs accepted it (not that it was shown). A 410 with reason
+<code>Unregistered</code> means the token is no longer valid for your
+app, typically because the app was uninstalled, and you must stop
+sending to it. 429 means you’re sending too many to one token; 5xx means
+retry with backoff.</li>
+</ul>
+<h3 id="fcm">FCM</h3>
+<p>FCM serves Android and can also relay to iOS and the web. The main
+things to know:</p>
+<ul>
+<li><strong>HTTP v1 API.</strong> Google deprecated the legacy HTTP and
+XMPP APIs on 20 June 2023, and shutdown began on 22 July 2024. The v1
+API uses short-lived OAuth 2.0 access tokens from a service account
+instead of a long-lived server key; Google’s migration guide notes that
+a leaked token is usable for only about an hour. Messages are
+project-scoped and sent to a <code>token</code> or a <code>topic</code>,
+with platform-specific blocks (<code>android</code>, <code>apns</code>,
+<code>webpush</code>) so one request can carry per-platform
+settings.</li>
+<li><strong>Notification versus data messages.</strong> A
+<em>notification</em> message is displayed by the system when the app is
+in the background. A <em>data</em> message is handed to your app’s code,
+which decides what to show. Data messages give control (for example,
+decrypting content or checking local state first) but depend on the app
+being allowed to run, which Android increasingly restricts for apps the
+user rarely opens.</li>
+<li><strong>Priority, TTL and collapse.</strong> High priority wakes the
+device promptly and is meant for messages the user will see; Android may
+deprioritise apps that send high-priority messages that don’t result in
+a visible notification. A TTL bounds how long FCM keeps trying, and a
+collapse key works like APNs’s collapse ID for “the latest one is
+enough” messages such as a score update.</li>
+<li><strong>Errors.</strong> <code>UNREGISTERED</code> (and HTTP 404)
+means the token is dead; delete it. <code>QUOTA_EXCEEDED</code> and 429
+mean back off. Invalid-argument errors mean your payload is wrong and
+retrying won’t help.</li>
+</ul>
+<h3 id="web-push">Web Push</h3>
+<p>Browsers use an IETF standard rather than a vendor API:</p>
+<ul>
+<li>The browser subscribes through the Push API and gives your site a
+<strong>subscription</strong>: an endpoint URL on its vendor’s push
+service plus public keys.</li>
+<li>Your server POSTs to that endpoint using the <strong>Web Push
+protocol (RFC 8030)</strong>, with headers for <code>TTL</code> (how
+long to keep it), <code>Urgency</code> (very-low, low, normal, high, so
+the device can save battery) and <code>Topic</code> (a replacement key,
+like a collapse ID).</li>
+<li>The payload is <strong>end-to-end encrypted (RFC 8291)</strong> to
+the browser’s keys, so the push service can’t read it. Your server
+identifies itself with <strong>VAPID (RFC 8292)</strong>, a signed JWT,
+so the push service can contact you and rate-limit per sender.</li>
+<li>A 404 or 410 from the endpoint means the subscription expired or was
+revoked; delete it.</li>
+</ul>
+<p>Safari joined the standard in 2022-2023, including for web apps added
+to the iOS home screen, so Web Push is now a real channel on every major
+platform, with the caveat that users must explicitly grant permission
+and browsers increasingly hide permission prompts from sites that ask
+too early.</p>
+<h3 id="what-all-three-have-in-common">What all three have in
+common</h3>
+<p>Each service accepts your message quickly, gives you no guarantee of
+display, may drop older messages in favour of newer ones, and tells you
+synchronously when a token is dead. That shapes the rest of the design:
+keep payloads small, make the latest notification self-sufficient, use
+collapse keys for state that supersedes itself, and treat token
+invalidation responses as data to act on immediately.</p>
+<h2 id="the-device-token-registry">3. The device token registry</h2>
+<p>Every send needs an address: an APNs device token, an FCM
+registration token or a Web Push subscription. These live in a
+<strong>device registry</strong> keyed by user, and it’s more subtle
+than a table of strings.</p>
+<ul>
+<li><strong>One user, many devices, many apps.</strong> A user may have
+a phone, a tablet, two browsers and a desktop app, possibly with several
+of your apps (main app, companion app). Store tokens per (user, app,
+platform, device), with the app version, OS, locale, time zone and
+last-seen time.</li>
+<li><strong>Tokens change.</strong> Apps should register on every launch
+and send the current token; the platform can rotate tokens, and
+reinstalling or restoring a device produces a new one. Upsert by device
+ID so an old token doesn’t linger beside the new one.</li>
+<li><strong>Logout and account switching.</strong> When a user logs out,
+delete or detach that device’s token immediately. Otherwise the next
+person to log in on a shared device receives the previous user’s
+notifications, which is both a bug and a privacy incident.</li>
+<li><strong>Environment mismatch.</strong> Development builds use APNs’s
+sandbox; production builds use production. Sending a sandbox token to
+production returns an error. Tag tokens with their environment.</li>
+<li><strong>Pruning.</strong> Delete tokens on
+<code>Unregistered</code>/<code>UNREGISTERED</code>/410 responses, and
+expire tokens from devices not seen for months. A registry full of dead
+tokens wastes send capacity, inflates “sent” metrics and can trigger
+provider throttling.</li>
+</ul>
+<p>The token registry is also personal data: it says which devices a
+person owns and when they were last active. Treat it with the same
+access controls as other user data.</p>
+<h2 id="fan-out-at-scale">4. Fan-out at scale</h2>
+<p>Fan-out turns one event into per-recipient work. The cases that break
+naive designs are large audiences and bursty, multi-tenant traffic.</p>
+<p><strong>Resolve recipients in chunks.</strong> An
+<code>@channel</code> in a channel with 100,000 members should not be
+one job that loops over 100,000 users. Split the membership into pages
+(say, 500 to 1,000 users each) and enqueue a job per page. Each job is
+small, retryable and parallel, and a failure only redoes one page.</p>
+<p><strong>Separate queues by priority.</strong> One-time passcodes,
+security alerts and incoming calls must not wait behind a marketing
+campaign to five million users. Use separate queues, or at least
+separate priority lanes, with their own capacity. A login code that
+arrives after two minutes is a failed login.</p>
+<p><strong>Fairness between tenants.</strong> In a B2B product, one
+large customer’s announcement shouldn’t delay everyone else’s
+notifications. Partition queues by tenant or use weighted fair
+scheduling, and cap the share any single tenant can consume (the same
+ideas as in the multi-tenant SaaS and rate-limiting readings).</p>
+<p><strong>Idempotency end to end.</strong> Jobs will be retried: a
+worker crashes after sending but before acknowledging, or a queue
+redelivers. Give every candidate notification a deterministic ID such as
+<code>hash(event_id, recipient_id, channel)</code> and record it before
+or atomically with sending. A retry finds the record and skips. Pass the
+same ID to APNs as <code>apns-id</code> so it also shows up in
+provider-side debugging.</p>
+<p><strong>Pre-compute or cache what the decision needs.</strong> Each
+recipient’s preferences, mute state, time zone and devices are read for
+every notification. For large fan-outs, batch-load them per page instead
+of one query per recipient, and cache hot data such as channel-level
+mute lists.</p>
+<p><strong>Mind the downstream.</strong> A big fan-out produces a burst
+toward APNs and FCM. Spread it across connections, respect per-provider
+concurrency limits, and let the queue absorb the burst rather than
+opening thousands of new connections.</p>
+<h2 id="the-decision-engine-when-not-to-send">5. The decision engine:
+when not to send</h2>
+<p>Fan-out produces candidates; the decision stage turns them into the
+few notifications a user actually wants. This is where product quality
+is decided, and it’s mostly logic about <strong>not</strong>
+sending.</p>
+<p><strong>Preferences.</strong> Users need control at sensible
+granularity: per channel or project, per notification type, per delivery
+channel. Slack’s March 2026 write-up on rebuilding its notification
+preferences describes the failure mode of an organically grown model:
+desktop and mobile had separate preference systems, “what” a user was
+notified about was tightly coupled to “how” they were notified, and
+settings didn’t sync reliably. The rebuild separated the two (channel
+options became All new posts, Mentions, or Mute; push became a separate,
+unified toggle across desktop and mobile). Notably, they mapped the old
+“Off” setting to “Mentions with push disabled” <strong>at read
+time</strong> rather than migrating millions of rows, so they could roll
+back safely. Settings engagement rose about 5x after launch.</p>
+<p><strong>Presence and device awareness.</strong> If the user is
+actively using your desktop app, don’t also buzz their phone. Many
+messaging products delay mobile push by a short interval when the user
+is active elsewhere and cancel it if the item is read in the meantime.
+This requires presence data the decision engine can query quickly and a
+delayed-job mechanism that can be cancelled.</p>
+<p><strong>Deduplication and collapsing.</strong> Ten likes on a photo
+in a minute should be one notification (“Alex and 9 others liked your
+photo”), not ten. Use collapse keys so a newer notification replaces the
+older one on the device, and keep a short-lived per-user, per-object
+window on the server to merge events before sending.</p>
+<p><strong>Rate limits and budgets.</strong> Put a ceiling on how many
+notifications of each class a user can receive per hour or day. When the
+budget is exhausted, drop low-value notifications or fold them into a
+digest. This protects users from bugs too: a loop that generates a
+notification per row will hit the cap instead of sending thousands of
+pushes.</p>
+<p><strong>Quiet hours and time zones.</strong> Respect the device’s
+do-not-disturb, and for non-urgent notifications, hold them until the
+user’s local morning. That needs the user’s time zone, ideally from the
+device rather than the account’s sign-up location.</p>
+<p><strong>Digests.</strong> Some activity is better as a summary: a
+daily email of unread mentions, a weekly report. A digest is a scheduled
+job that reads a per-user queue of suppressed or low-priority items,
+which means the decision engine must store what it chose not to
+send.</p>
+<p><strong>Expiry.</strong> Many notifications are only useful for a
+short time: “your driver is arriving,” “your meeting starts in 5
+minutes,” a live score. Set server-side expiry and provider TTLs so
+stale ones are dropped rather than delivered hours later when the phone
+reconnects.</p>
+<p><strong>Learned ranking (carefully).</strong> Large consumer apps use
+models to predict which notifications a user is likely to engage with
+and to tune volume per user. Discord, LinkedIn and others have written
+about this. It works best layered on top of explicit rules and
+preferences, with guardrails, because optimising purely for opens tends
+to produce more notifications and more people turning them off.</p>
+<h2 id="content-payloads-and-privacy">6. Content, payloads and
+privacy</h2>
+<p><strong>Keep payloads small and self-sufficient.</strong> With 4 KB
+to work with and older notifications possibly dropped, each push should
+carry what’s needed to display it and a deep link or ID for the app to
+fetch the full item. Don’t rely on a sequence of pushes arriving in
+order.</p>
+<p><strong>Render late.</strong> Generate the text as close to sending
+as possible, in the recipient’s locale, with current data. A
+notification composed when the event fired (“3 new messages”) may be
+wrong by the time it’s delivered.</p>
+<p><strong>Lock-screen privacy.</strong> Notification text appears on
+lock screens and smartwatches, and passes through Apple’s and Google’s
+servers. Don’t put one-time codes for other services, health details or
+financial amounts in the visible text unless the user opted in. Products
+with end-to-end encryption send a minimal or encrypted push and use an
+iOS Notification Service Extension or an Android data message to fetch
+or decrypt the content on the device.</p>
+<p><strong>Deep links that work.</strong> A notification that opens the
+app’s home screen instead of the item is a broken notification. Test
+deep links for every notification type, including when the app isn’t
+running and when the user is logged out.</p>
+<p><strong>Badges are state, not events.</strong> Badge counts should
+come from the server’s count of unread items, sent with each push, not
+incremented on the device. Otherwise lost or collapsed pushes make the
+badge drift.</p>
+<h2 id="delivery-retries-and-errors">7. Delivery, retries and
+errors</h2>
+<p>Treat provider responses as a small state machine:</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Response</th>
+<th>Meaning</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>200 / success</td>
+<td>Accepted by the provider</td>
+<td>Record “sent”; don’t assume displayed</td>
+</tr>
+<tr class="even">
+<td>410 <code>Unregistered</code>, FCM <code>UNREGISTERED</code>, Web
+Push 404/410</td>
+<td>Token or subscription is dead</td>
+<td>Delete the token; don’t retry</td>
+</tr>
+<tr class="odd">
+<td>400 bad payload / invalid argument</td>
+<td>Your request is wrong</td>
+<td>Don’t retry; alert, because it’s a bug</td>
+</tr>
+<tr class="even">
+<td>403 / auth errors</td>
+<td>Bad credentials or expired token</td>
+<td>Refresh the JWT or OAuth token; if still failing, stop and
+alert</td>
+</tr>
+<tr class="odd">
+<td>429 / quota exceeded</td>
+<td>Too many to one device or overall</td>
+<td>Back off with jitter; reduce rate</td>
+</tr>
+<tr class="even">
+<td>5xx / connection errors</td>
+<td>Provider trouble</td>
+<td>Retry with exponential backoff and a cap; consider a circuit
+breaker</td>
+</tr>
+</tbody>
+</table>
+<p>A few practices follow from this:</p>
+<ul>
+<li><strong>Retry with a deadline.</strong> A notification has a useful
+lifetime. Retrying for an hour is pointless for “your ride is here.”
+Pass the deadline along and give up when it passes.</li>
+<li><strong>Circuit-break per provider.</strong> If APNs is returning
+errors, stop hammering it and let the queue hold messages. Don’t let
+APNs trouble slow down email or FCM; use separate worker pools per
+provider (bulkheads).</li>
+<li><strong>Credential monitoring.</strong> Expiring APNs certificates
+have caused many outages. Prefer token auth, and alert well before any
+certificate or key expires.</li>
+<li><strong>Measure the funnel.</strong> “Sent” is what you control;
+“delivered,” “displayed” and “opened” come from the client. Have the app
+report receipt and open events with the notification ID so you can see
+where notifications disappear.</li>
+</ul>
+<p>And remember why the inbox matters: because the platform services are
+best-effort, the user’s in-app notification list or activity feed must
+be complete on its own, synchronised when the app opens. Push gets
+attention; the inbox holds the truth.</p>
+<h2 id="observability-tracing-a-notification">8. Observability: tracing
+a notification</h2>
+<p>When a user says “I didn’t get notified,” someone has to answer: was
+an event emitted, did fan-out include them, did the decision engine
+suppress it and why, was it sent to which tokens, what did APNs say, did
+the device receive it, did they open it? Slack’s 2023 post on tracing
+notifications describes how bad this was before they built proper
+tooling: each system had its own logging format, investigations took
+days of senior engineers’ time, and notification tickets had the longest
+resolution times.</p>
+<p>Their fix was to model the notification’s journey as a single trace
+across the webapp, job queue, push service and clients, with spans for
+trigger, notify, sent, received, opened and read. While general backend
+requests were sampled at 1%, <strong>notification flows were traced at
+100%</strong>, because support needs to look up any specific
+notification. Triage time for notification tickets fell by 30%.</p>
+<p>Practical takeaways for your own system:</p>
+<ul>
+<li>Generate the notification ID at the decision stage and carry it
+everywhere, including in the payload so clients can report back.</li>
+<li><strong>Log suppressions with reasons</strong> (“muted channel,”
+“user active on desktop,” “rate limit”). Most “missing notification”
+reports are correct suppressions that the user didn’t understand, and
+the reason is the answer.</li>
+<li>Build a support tool that shows a user’s recent notification
+decisions and deliveries. It pays for itself in support hours.</li>
+<li>Dashboards: send rate by type and channel, provider error codes,
+token invalidation rate, end-to-end latency from event to send, open
+rate and opt-out rate by notification type. A rising opt-out rate for
+one type is a product bug.</li>
+</ul>
+<h2 id="email-and-sms-are-different-animals">9. Email and SMS are
+different animals</h2>
+<p>Email and SMS often sit behind the same router, but their constraints
+differ.</p>
+<p><strong>Email</strong> is cheap per message and slow to fix when it
+goes wrong. Deliverability depends on sender reputation: authenticate
+with SPF, DKIM and DMARC, keep bounce and complaint rates low, and
+handle bounces and complaints by suppressing those addresses. Since
+2024, Gmail and Yahoo require bulk senders to authenticate, support
+one-click unsubscribe and keep spam complaint rates low, so marketing
+and transactional mail are often sent from separate domains or IP pools
+to protect the transactional stream (password resets, receipts).</p>
+<p><strong>SMS</strong> is expensive, regulated and a fraud target.
+Costs vary widely by country. Many countries require sender registration
+(in the US, 10DLC registration for application-to-person traffic). “SMS
+pumping” fraud, where attackers trigger OTP messages to premium numbers
+they profit from, has cost companies large sums, so rate-limit OTP sends
+per phone number, per IP and per country, and watch for unusual
+destination mixes. Use SMS for what needs it (one-time codes, critical
+alerts) and push or email for the rest.</p>
+<h2 id="build-or-buy">10. Build or buy</h2>
+<p>Several products and services handle parts of this: Amazon SNS and
+Azure Notification Hubs for platform delivery; OneSignal and Airship for
+mobile engagement; Courier, Knock and the open-source Novu for the
+routing, preferences, templates and inbox layer. They make sense when
+notifications aren’t core to your product or your team is small: the
+provider integrations, token handling and preference UIs are a lot of
+undifferentiated work.</p>
+<p>Building your own makes sense when notifications are central to the
+product (messaging, collaboration, marketplaces), when you need tight
+integration with presence and read state, or at volumes where
+per-message pricing hurts. Even then, the senders are the easy part. The
+decision engine, preferences model and tracing are where most of the
+effort, and most of the user-visible quality, live.</p>
+<h2 id="a-checklist">11. A checklist</h2>
+<ol type="1">
+<li>Trigger notifications from committed events (outbox or change data
+capture), with an idempotency key.</li>
+<li>Fan out in chunks, with separate priority lanes for OTPs and alerts,
+and fairness between tenants.</li>
+<li>Make every send idempotent with a deterministic notification ID
+carried to the provider and the client.</li>
+<li>Model preferences as “what” and “how” separately, sync them across
+devices, and log every suppression with a reason.</li>
+<li>Use presence to avoid double notifications, and delay-then-cancel
+mobile push when users are active elsewhere.</li>
+<li>Collapse, deduplicate, rate-limit per user, respect quiet hours, and
+expire stale notifications.</li>
+<li>Keep payloads small and self-sufficient; render late, localise, and
+keep sensitive content off lock screens.</li>
+<li>Maintain a token registry per user, app, platform and device; delete
+tokens on 410/UNREGISTERED and on logout.</li>
+<li>Handle provider responses by class: don’t retry 4xx, back off on
+429/5xx, circuit-break per provider, monitor credentials.</li>
+<li>Treat the in-app inbox as the source of truth; push is a hint.</li>
+<li>Trace notifications end to end at 100% and give support a lookup
+tool.</li>
+<li>Track opt-out rates by notification type, and treat a rise as a
+bug.</li>
+</ol>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>A notification system is a pipeline: trigger, fan-out, decide,
+render and route, send, feedback. Each stage should be asynchronous and
+idempotent.</li>
+<li>APNs is HTTP/2 with a 4 KB payload limit, priorities 10/5/1, 64-byte
+collapse IDs, best-effort ordering and only one stored notification per
+app while a device is offline. A 410 <code>Unregistered</code> means
+delete the token.</li>
+<li>FCM’s legacy APIs were deprecated in June 2023 and shutdown began in
+July 2024; HTTP v1 uses short-lived OAuth tokens and per-platform
+blocks. Web Push is standardised (RFC 8030, 8291, 8292) with encrypted
+payloads and TTL, Urgency and Topic headers.</li>
+<li>The token registry needs per-device records, rotation handling,
+logout cleanup and pruning.</li>
+<li>Fan-out needs chunking, priority lanes and tenant fairness; the
+decision engine needs preferences, presence, dedupe, rate limits, quiet
+hours, digests and expiry, and should log why it suppressed
+something.</li>
+<li>Slack’s experience: notification issues were a top-three support
+driver; separating “what” from “how” in preferences and tracing every
+notification end to end (100% sampling, 30% faster triage) made the
+biggest difference.</li>
+<li>Push is a hint; the in-app inbox is the record.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Pick one notification type in your product. Trace it through the
+stages above: where is it triggered, how is fan-out done, what can
+suppress it, and how would you find out why a specific user didn’t get
+one yesterday?</li>
+<li>How does your system decide whether to push to a phone when the user
+is active on another device? What would a “delay and cancel if read”
+mechanism need from your infrastructure?</li>
+<li>What happens to your device tokens when a user logs out on a shared
+device, uninstalls the app, or restores their phone from a backup? Are
+any of those cases a privacy risk today?</li>
+<li>If APNs started returning 5xx errors for 20 minutes, what would your
+system do? Would FCM, email and OTP SMS be affected, and would any
+notifications be sent twice or delivered uselessly late?</li>
+<li>Which notification type in your product has the highest opt-out or
+dismissal rate? Is the fix fewer sends, better batching, better content,
+or a finer-grained preference?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Apple Developer Documentation, “Sending notification requests to
+APNs” (HTTP/2, headers, priorities, collapse ID, payload limits, storage
+and best-effort delivery, connection best practices) and related pages
+on token-based connections and handling responses.
+https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns</li>
+<li>Firebase documentation, “Migrate from legacy FCM APIs to HTTP v1”
+(deprecation and shutdown dates, OAuth tokens, message format) and FCM
+concept pages on message types, priority, TTL and collapsible messages.
+https://firebase.google.com/docs/cloud-messaging/migrate-v1</li>
+<li>RFC 8030 (Generic Event Delivery Using HTTP Push), RFC 8291 (Message
+Encryption for Web Push), RFC 8292 (VAPID).
+https://www.rfc-editor.org/rfc/rfc8030</li>
+<li>web.dev, “The Web Push Protocol”.
+https://web.dev/articles/push-notifications-web-push-protocol</li>
+<li>Suman Karumuri and George Luong, “Tracing Notifications”, Slack
+Engineering, April 2023.
+https://slack.engineering/tracing-notifications/</li>
+<li>Frances Coronel and Shilpa Kannan, “How Slack Rebuilt
+Notifications”, Slack Engineering, March 2026.
+https://slack.engineering/how-slack-rebuilt-notifications/</li>
+<li>Discord Engineering, “Building delightful notifications using ML”,
+and Slack’s published notification decision flowchart (as discussed in
+community write-ups).</li>
+<li>Google and Yahoo bulk sender requirements (2024); carrier 10DLC
+registration guidance.</li>
+<li>Earlier readings on this site: webhooks, job queues, rate limiting,
+resilience patterns, multi-tenant SaaS, real-time and WebSockets,
+observability and tracing.</li>
+</ul>
+<p><em>Verification note: APNs transport, headers, priority values,
+collapse-ID limit, payload sizes, storage and best-effort behaviour and
+connection guidance; the FCM deprecation and shutdown dates and HTTP v1
+auth model; and the Slack tracing and preferences-rebuild details and
+figures were checked against the cited pages today. The APNs JWT refresh
+cadence and response codes, FCM error codes and message-type behaviour,
+Web Push header semantics and Safari support, the email and SMS
+requirements, and the build-or-buy landscape are from memory and the
+cited docs rather than re-checked today. The pipeline model,
+decision-engine practices and checklist are my synthesis.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/messaging.html">Messaging</a><a class="chip" href="/topics/apis.html">APIs</a><a class="chip" href="/topics/infrastructure.html">Infrastructure</a></div>
+          <div class="daynav"><a href="/reading/dropbox-magic-pocket.html"><div class="kicker">← Older · Dec 23</div><div class="t">Case study: Magic Pocket, Dropbox&#x27;s exabyte-scale block store</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
