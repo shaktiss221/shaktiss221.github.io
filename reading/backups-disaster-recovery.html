@@ -1,0 +1,657 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Backups and disaster recovery: RPO, RTO and restores that actually work · The Daily Commit</title>
+  <meta name="description" content="How to protect data against every way it gets lost, not just dead disks. Covers the failure taxonomy (hardware, operators, bugs, attackers, providers), RPO and RTO, logical versus physical backups, snapshots, incrementals and continuous log archiving for point-in-time recovery (with PostgreSQL&#x27;s archive rules, timelines and incremental backups), why replication is not a backup, delayed replicas, the 3-2-1 rule and immutable copies with S3 Object Lock, three real incidents (GitLab 2017, Code Spaces 2014, UniSuper and Google Cloud 2024), restore testing and drills, backing up keys, config and SaaS data, DR strategies from backup-and-restore to active-active, and a checklist.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Backups and disaster recovery: RPO, RTO and restores that actually work</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>19 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#what-you-are-protecting-against">What you are protecting
+against</a><a href="#rpo-and-rto">RPO and RTO</a><a href="#kinds-of-backup">Kinds of backup</a><a href="#replication-is-not-a-backup">Replication is not a backup</a><a href="#isolation-and-immutability">Isolation and immutability</a><a href="#the-gitlab-incident-in-full">The GitLab incident in full</a><a href="#restore-is-the-product">Restore is the product</a><a href="#back-up-more-than-the-database">Back up more than the
+database</a><a href="#retention-privacy-and-cost">Retention, privacy and cost</a><a href="#disaster-recovery-strategies">Disaster recovery
+strategies</a><a href="#a-checklist">A checklist</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 19 min left</div>
+      </nav>
+      <article class="article" data-slug="backups-disaster-recovery" data-minutes="19">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/databases.html">Databases</a> · December 25, 2026 · 19 min</div>
+        <h1>Backups and disaster recovery: RPO, RTO and restores that actually work</h1>
+        <p class="dek">How to protect data against every way it gets lost, not just dead disks. Covers the failure taxonomy (hardware, operators, bugs, attackers, providers), RPO and RTO, logical versus physical backups, snapshots, incrementals and continuous log archiving for point-in-time recovery (with PostgreSQL&#x27;s archive rules, timelines and incremental backups), why replication is not a backup, delayed replicas, the 3-2-1 rule and immutable copies with S3 Object Lock, three real incidents (GitLab 2017, Code Spaces 2014, UniSuper and Google Cloud 2024), restore testing and drills, backing up keys, config and SaaS data, DR strategies from backup-and-restore to active-active, and a checklist.</p>
+<p>On 31 January 2017, a GitLab engineer trying to rebuild a lagging
+database replica ran a delete command on the wrong server and wiped
+about 300 GB of the production PostgreSQL data directory. GitLab had
+five different backup and replication mechanisms. When they went to
+restore, none of them worked as intended: the nightly dumps had been
+silently failing, the failure emails had been rejected, disk snapshots
+weren’t enabled for the database, and the replica had just been wiped as
+well. They recovered from a snapshot an engineer had happened to take
+six hours earlier for unrelated testing, and lost six hours of user
+data. The lesson GitLab drew, and that most teams relearn the hard way,
+is that <strong>nobody cares about backups; they care about
+restores</strong>. This reading covers how to design backups around the
+failures that actually happen, what RPO and RTO mean in practice, how
+point-in-time recovery works, why copies must be isolated and immutable,
+and how to prove a restore works before you need it.</p>
+<h2 id="what-you-are-protecting-against">1. What you are protecting
+against</h2>
+<p>“Backups” is a single word for defences against very different
+failures, and each failure needs a different kind of copy.</p>
+<ul>
+<li><strong>Hardware failure.</strong> A disk, host or rack dies.
+Redundancy handles this: RAID, replicas, multi-AZ deployments, object
+storage with erasure coding. This is the failure most systems are well
+protected against, and it’s the least interesting one.</li>
+<li><strong>Operator error.</strong> Someone runs
+<code>DROP TABLE</code> in the wrong terminal, deploys a migration that
+deletes a column, or wipes the wrong data directory. Replicas copy the
+mistake within milliseconds. You need a copy <strong>from
+before</strong> the mistake.</li>
+<li><strong>Software bugs and corruption.</strong> A bug writes wrong
+values for a week before anyone notices; a storage layer silently
+corrupts pages. You need copies from far enough back, and a way to find
+the last good point.</li>
+<li><strong>Malicious action.</strong> An attacker with stolen
+credentials deletes data and backups, or ransomware encrypts everything
+it can reach. You need copies the attacker <strong>can’t reach or can’t
+delete</strong>, even with administrator access.</li>
+<li><strong>Provider or account loss.</strong> Your cloud account is
+suspended, closed, compromised, or deleted by the provider’s own
+mistake. You need a copy <strong>outside</strong> that account, possibly
+outside that provider.</li>
+<li><strong>Site or region disaster.</strong> Fire, flood, a long
+regional outage. You need copies in another region, and a plan to run
+there.</li>
+</ul>
+<p>A useful exercise is to write these six down for each important
+datastore and, next to each, name the specific copy that would survive
+it. Gaps are usually obvious. Many teams discover that everything they
+have protects against hardware failure and almost nothing protects
+against the other five.</p>
+<h2 id="rpo-and-rto">2. RPO and RTO</h2>
+<p>Two numbers turn “we have backups” into requirements:</p>
+<ul>
+<li><strong>Recovery Point Objective (RPO):</strong> how much data you
+can afford to lose, measured as time. An RPO of 24 hours means losing
+everything since last night is acceptable. An RPO of 5 minutes means it
+isn’t.</li>
+<li><strong>Recovery Time Objective (RTO):</strong> how long you can
+afford to be down while recovering. An RTO of 4 hours means service must
+be back within 4 hours of the incident.</li>
+</ul>
+<p>These are business decisions, not technical ones. A payments ledger
+might need an RPO near zero; an analytics warehouse that can be rebuilt
+from source might tolerate days. Agreeing the numbers with product
+owners up front avoids the worst conversation in incident response,
+which is discovering mid-outage that the business assumed “we never lose
+data.”</p>
+<p>Two practical points. First, <strong>RPO is set by how often you
+capture changes</strong>, and RTO by how fast you can restore and catch
+up. Nightly dumps give an RPO of up to 24 hours however fast you
+restore. Continuous log archiving gives an RPO of seconds, but if
+restoring the base backup takes 18 hours, your RTO is at least 18 hours.
+Second, <strong>the numbers you have are the ones you’ve measured in a
+restore test</strong>, not the ones in the design document. GitLab’s
+recovery took around 18 hours, mostly because the snapshot was on slow,
+throttled staging disks (about 60 Mbps, per their post-mortem). Nobody
+had measured that before the incident.</p>
+<h2 id="kinds-of-backup">3. Kinds of backup</h2>
+<h3 id="logical-backups">Logical backups</h3>
+<p>A <strong>logical</strong> backup exports data as SQL statements or
+rows: <code>pg_dump</code>, <code>mysqldump</code>,
+<code>mongodump</code>, a DynamoDB export to S3. Advantages: portable
+across versions and architectures, easy to restore a single table,
+human-inspectable. Disadvantages: slow to take and very slow to restore
+for large databases (every index is rebuilt), and a dump is a single
+point in time, so RPO equals the interval between dumps. Logical backups
+are great as a secondary copy and for small databases; they’re usually
+not enough as the primary strategy for large ones.</p>
+<p>They also fail in quiet ways. GitLab’s dump job ran
+<code>pg_dump</code> 9.2 against a PostgreSQL 9.6 server, which fails,
+and the job had been producing nothing. The S3 bucket meant to hold the
+dumps was empty.</p>
+<h3 id="physical-backups-and-snapshots">Physical backups and
+snapshots</h3>
+<p>A <strong>physical</strong> backup copies the database’s files. Done
+naively while the database is running, the copy is inconsistent, because
+files change during the copy. Two approaches make it safe:</p>
+<ul>
+<li><strong>Database-aware base backups</strong>
+(<code>pg_basebackup</code>, Percona XtraBackup, Oracle RMAN) copy the
+files while recording the log position at start and end, so the copy
+plus the log written during it can be made consistent at restore time.
+PostgreSQL’s documentation notes that the file copy itself doesn’t need
+to be consistent, because WAL replay fixes it.</li>
+<li><strong>Storage snapshots</strong> (EBS, persistent disk, LVM, ZFS)
+capture a volume at an instant. A snapshot of a single volume is
+<strong>crash-consistent</strong>: equivalent to pulling the power cord,
+which a database with a write-ahead log can recover from. If the
+database spans several volumes, you need a multi-volume snapshot taken
+atomically, or the database’s backup mode, to keep them consistent with
+each other.</li>
+</ul>
+<p>Physical backups restore much faster than logical ones (copy files
+and start), but are tied to the database version and platform, and
+restore the whole cluster at once.</p>
+<h3 id="full-incremental-and-differential">Full, incremental and
+differential</h3>
+<p>Copying everything every night gets expensive.
+<strong>Incremental</strong> backups copy only what changed since the
+previous backup; <strong>differential</strong> backups copy what changed
+since the last full one. Restoring an incremental chain means applying
+the full backup and then every increment in order, so long chains make
+restores slower and more fragile. A common pattern is a weekly full,
+daily incrementals, and continuous log archiving. PostgreSQL 17 added
+native incremental base backups
+(<code>pg_basebackup --incremental</code>, combined at restore time with
+<code>pg_combinebackup</code>); its docs warn that PostgreSQL doesn’t
+track the dependencies between backups for you, so losing one link
+breaks the chain. Tools such as pgBackRest, WAL-G and Barman had offered
+block-level incrementals for years.</p>
+<h3 id="continuous-archiving-and-point-in-time-recovery">Continuous
+archiving and point-in-time recovery</h3>
+<p>The most powerful technique for databases is to combine a base backup
+with a <strong>continuous archive of the write-ahead log</strong> (WAL
+in PostgreSQL, the binary log in MySQL, the oplog in MongoDB). Every
+committed change is in the log, so restoring a base backup and replaying
+the log lets you stop at <strong>any moment</strong> you choose: just
+before the bad <code>DELETE</code>, just before the deploy. That’s
+point-in-time recovery (PITR).</p>
+<figure class="diagram"><svg viewBox="0 0 760 410" role="img" aria-label="Point-in-time recovery timeline. Full base backups are taken weekly and incremental backups daily, while the WAL archive streams changes continuously. A bad change at 14:02 on Thursday is followed by detection at 14:20. Recovery restores the latest base and incrementals before the bad change, then replays archived WAL up to 14:01:59. RPO is the data lost between the recovery point and the incident; RTO is the time from the incident until service is restored. Below, three copy tiers: replicas protect against hardware failure only, backups in the same account protect against bad changes, and immutable copies in a separate account protect against account compromise and provider mistakes." font-size="13"><defs><marker id="br1225" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Point-in-time recovery: base backups plus a continuous log</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Restore the newest base before the mistake, replay the log to just before it, then measure what you lost (RPO) and how long it took (RTO).</text>
+<line x1="130" y1="196" x2="736" y2="196" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<line x1="130.0" y1="192" x2="130.0" y2="200" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="130.0" y="214" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">Sun 00:00</text>
+<line x1="255.3793103448276" y1="192" x2="255.3793103448276" y2="200" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="255.3793103448276" y="214" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">Mon 00:00</text>
+<line x1="380.7586206896552" y1="192" x2="380.7586206896552" y2="200" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="380.7586206896552" y="214" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">Tue 00:00</text>
+<line x1="506.1379310344828" y1="192" x2="506.1379310344828" y2="200" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="506.1379310344828" y="214" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">Wed 00:00</text>
+<line x1="631.5172413793103" y1="192" x2="631.5172413793103" y2="200" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="631.5172413793103" y="214" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">Thu 00:00</text>
+<text x="24" y="98" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Base backups</text>
+<text x="24" y="146" font-size="11" font-weight="600" fill="var(--cds-text-primary)">WAL archive</text>
+<rect x="107.22413793103448" y="80" width="56" height="26" rx="5" fill="var(--cds-chart-categorical-2)" fill-opacity="0.35" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="135.22413793103448" y="97" text-anchor="middle" font-size="10" font-weight="600" fill="var(--cds-text-primary)">full</text>
+<rect x="238.6034482758621" y="80" width="44" height="26" rx="5" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="260.6034482758621" y="97" text-anchor="middle" font-size="10" font-weight="600" fill="var(--cds-text-primary)">incr</text>
+<rect x="363.98275862068965" y="80" width="44" height="26" rx="5" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="385.98275862068965" y="97" text-anchor="middle" font-size="10" font-weight="600" fill="var(--cds-text-primary)">incr</text>
+<rect x="489.3620689655172" y="80" width="44" height="26" rx="5" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="511.3620689655172" y="97" text-anchor="middle" font-size="10" font-weight="600" fill="var(--cds-text-primary)">incr</text>
+<rect x="614.7413793103449" y="80" width="44" height="26" rx="5" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="636.7413793103449" y="97" text-anchor="middle" font-size="10" font-weight="600" fill="var(--cds-text-primary)">incr</text>
+<rect x="130" y="136" width="606" height="14" rx="4" fill="var(--cds-chart-categorical-4)" fill-opacity="0.3" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></rect>
+<text x="433.0" y="128" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">every committed change, shipped every few seconds or per 16 MB segment</text>
+<line x1="704.8118965517242" y1="70" x2="704.8118965517242" y2="196" stroke="var(--cds-chart-categorical-3)" stroke-width="2"></line>
+<text x="700.8118965517242" y="68" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--cds-chart-categorical-3)">bad DELETE, Thu 14:02</text>
+<text x="24" y="248" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Restore</text>
+<line x1="135.22413793103448" y1="244" x2="511.3620689655172" y2="244" stroke="var(--cds-chart-categorical-2)" stroke-width="3"></line>
+<text x="323.2931034482758" y="238" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">restore full, then apply Mon to Thu incrementals</text>
+<line x1="511.3620689655172" y1="244" x2="701.8118965517242" y2="244" stroke="var(--cds-chart-categorical-4)" stroke-width="3" marker-end="url(#br1225)"></line>
+<text x="696.8118965517242" y="260" text-anchor="end" font-size="10" fill="var(--cds-text-secondary)">replay WAL to 14:01:59</text>
+<text x="130" y="280" font-size="10.5" fill="var(--cds-text-primary)"><tspan font-weight="600">RPO</tspan> (data lost): seconds with WAL archiving; about 13 hours (Thu 01:00 to 14:02) with nightly backups only.</text>
+<text x="130" y="298" font-size="10.5" fill="var(--cds-text-primary)"><tspan font-weight="600">RTO</tspan> (time to recover): from 14:02 until service is back, dominated by copying the base and replaying the log.</text>
+<rect x="24" y="318" width="228" height="62" rx="7" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="138" y="340" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Replicas and multi-AZ</text>
+<text x="138" y="358" text-anchor="middle" font-size="9.8" fill="var(--cds-text-secondary)">survive a dead disk or host</text>
+<text x="138" y="371" text-anchor="middle" font-size="9.8" fill="var(--cds-text-secondary)">copy every mistake instantly</text>
+<rect x="264" y="318" width="228" height="62" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="378" y="340" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Backups and PITR, same account</text>
+<text x="378" y="358" text-anchor="middle" font-size="9.8" fill="var(--cds-text-secondary)">undo bad deploys, deletes, corruption</text>
+<rect x="504" y="318" width="228" height="62" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="618" y="340" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Immutable copy, separate account</text>
+<text x="618" y="358" text-anchor="middle" font-size="9.8" fill="var(--cds-text-secondary)">survives stolen credentials</text>
+<text x="618" y="371" text-anchor="middle" font-size="9.8" fill="var(--cds-text-secondary)">ransomware and provider error</text>
+<text x="24" y="400" font-size="10.5" fill="var(--cds-text-secondary)">Each tier protects against failures the tier to its left cannot. GitLab in 2017 effectively had only the first; Code Spaces in 2014 lacked the third.</text>
+</svg></figure>
+<p>PostgreSQL’s documentation spells out the details that matter:</p>
+<ul>
+<li>Archiving needs <code>wal_level</code> of <code>replica</code> or
+higher, <code>archive_mode = on</code>, and an
+<code>archive_command</code> or <code>archive_library</code>. The
+command must return zero <strong>if and only if</strong> the file was
+archived safely, because zero tells PostgreSQL it can recycle the
+segment. It should refuse to overwrite an existing archive file, and the
+docs warn that <code>cp -i</code> returns zero even when the target
+exists, so it isn’t safe to rely on.</li>
+<li>You need an unbroken WAL sequence from the start of a base backup to
+the recovery target. Set up and test archiving <strong>before</strong>
+taking the first base backup.</li>
+<li>Recovery targets can be a timestamp, a named restore point
+(<code>pg_create_restore_point</code> before a risky migration is cheap
+insurance), a transaction ID or an LSN.</li>
+<li>Each completed recovery starts a new <strong>timeline</strong>, so
+you can recover, look around, and recover again to a different point
+without the histories getting confused. Keep the small timeline history
+files.</li>
+<li>If archiving fails, WAL accumulates locally, and a full
+<code>pg_wal</code> disk makes PostgreSQL shut down. Monitor archive
+failures and lag.</li>
+</ul>
+<p>GitLab didn’t have WAL archiving enabled in 2017; their replica fell
+behind because the primary had already recycled WAL segments it needed,
+which is what started the chain of events. Their corrective actions
+included continuous WAL archiving and evaluating PITR tools.</p>
+<p><strong>Managed databases</strong> give you much of this out of the
+box: Amazon RDS and Aurora, Cloud SQL and Azure Database keep automated
+backups with PITR within a retention window, and DynamoDB offers
+point-in-time recovery over a rolling window of up to 35 days. These are
+excellent, but they live inside the same account and provider as the
+database, which matters for section 5.</p>
+<h2 id="replication-is-not-a-backup">4. Replication is not a backup</h2>
+<p>A replica is a continuously updated copy. That’s exactly what you
+want when a host dies, and exactly what you don’t want when someone
+deletes data: the delete is replicated in milliseconds. Multi-AZ, read
+replicas, RAID and erasure-coded object storage are
+<strong>availability</strong> features. GitLab’s post-mortem says it
+plainly: replication was meant for failover, not recovery, and the
+secondary had been wiped too.</p>
+<p>There is a useful middle ground: a <strong>delayed replica</strong>.
+PostgreSQL’s <code>recovery_min_apply_delay</code> (and MySQL’s
+<code>SOURCE_DELAY</code>) keeps a replica deliberately an hour or a few
+hours behind. If someone drops a table, you pause the delayed replica,
+replay up to just before the mistake, and copy the data back, often much
+faster than restoring a full backup. It’s not a substitute for backups
+(it shares the same account and credentials, and only covers the delay
+window), but it can cut RTO dramatically for the most common operator
+errors.</p>
+<p>Object storage has an equivalent: <strong>versioning</strong>. With
+S3 versioning on, an overwrite or delete creates a new version or a
+delete marker instead of destroying the old data. Combined with
+lifecycle rules that expire old versions after some days, it’s a cheap
+undo window for buckets.</p>
+<h2 id="isolation-and-immutability">5. Isolation and immutability</h2>
+<p>A backup that the same credentials can delete is not a backup against
+attackers, ransomware or a bad automation script. Two incidents make the
+point.</p>
+<p><strong>Code Spaces (June 2014).</strong> A code-hosting company’s
+AWS control panel was compromised, and the attacker demanded money. When
+the company tried to regain control, the attacker deleted EBS snapshots,
+S3 buckets, machine images and instances. The backups and replicas were
+managed from the same account, so they went too. The company effectively
+ceased to exist within days.</p>
+<p><strong>UniSuper and Google Cloud (May 2024).</strong> Google’s own
+post-incident report describes how, in early 2023, its operators
+provisioned one of the Australian pension fund’s Google Cloud VMware
+Engine private clouds using an internal tool and left one parameter
+blank. The system applied an unknown default fixed term of one year, and
+when the term ended, the private cloud was <strong>automatically
+deleted</strong>, with no customer notification. Recovery took days of
+round-the-clock work. What made it possible: the customer’s backups in
+Google Cloud Storage weren’t affected, and it also had
+<strong>third-party backup software</strong> and copies. Google credited
+the customer’s resilient architecture; UniSuper’s members still went
+about two weeks without full online access.</p>
+<p>The classic rule of thumb is <strong>3-2-1</strong>: three copies of
+the data, on two different kinds of media, one off-site. Modern variants
+add “1” more (one copy immutable or air-gapped) and “0” (zero errors
+when verifying restores). In cloud terms:</p>
+<ul>
+<li><strong>Separate account, separate credentials.</strong> Copy
+backups into a dedicated backup account (or project/subscription) whose
+credentials production systems and most engineers don’t have. Production
+can write new backups; it can’t delete old ones.</li>
+<li><strong>Immutable storage.</strong> S3 Object Lock stores objects
+write-once-read-many. In <strong>governance</strong> mode, only
+principals with a special bypass permission can delete or shorten
+retention. In <strong>compliance</strong> mode, nobody can, “including
+the root user in your AWS account,” until the retention period ends;
+AWS’s docs note the only way to remove such objects early is to close
+the account. Legal holds lock objects indefinitely until removed. Object
+Lock requires versioning. Other providers offer equivalents (Azure
+immutable blob storage, GCS bucket lock), and AWS Backup has a vault
+lock feature for its own backups.</li>
+<li><strong>Another region, and sometimes another provider.</strong>
+Region-level disasters are rare but real. Provider-level account loss is
+rarer, but UniSuper shows it isn’t zero. For the data whose loss would
+end the business, a copy outside the primary provider is reasonable
+insurance.</li>
+<li><strong>Retention long enough to cover detection time.</strong>
+Ransomware and slow corruption are often discovered weeks later. If you
+keep seven days of backups and the problem started ten days ago, every
+backup contains it.</li>
+</ul>
+<h2 id="the-gitlab-incident-in-full">6. The GitLab incident in full</h2>
+<p>It’s worth walking through GitLab’s post-mortem, because nearly every
+failure in it is common and preventable.</p>
+<ul>
+<li><strong>The trigger.</strong> Around 19:00 UTC, database load
+spiked, suspected to be spam, along with a background job deleting a
+flagged user’s data. The replica fell behind and, because the primary
+had recycled the WAL it needed and archiving wasn’t enabled, the replica
+had to be rebuilt from scratch.</li>
+<li><strong>The rebuild.</strong> <code>pg_basebackup</code> appeared to
+hang. Engineers tried configuration changes; raising
+<code>max_wal_senders</code> stopped PostgreSQL from restarting until
+<code>max_connections</code> was lowered from 8,000 to 2,000. Around
+23:30, intending to clear the replica’s data directory to retry, an
+engineer ran the delete on the primary. They stopped it within seconds,
+but about 300 GB was gone.</li>
+<li><strong>The backups.</strong>
+<ul>
+<li>The <code>pg_dump</code> job used the wrong client version and had
+been failing; the S3 bucket was empty.</li>
+<li>Failure notifications were sent by cron email, and the receiving
+server rejected them because they weren’t DMARC-signed. Nobody
+knew.</li>
+<li>Azure disk snapshots weren’t enabled for the database servers.</li>
+<li>LVM snapshots existed, but were taken daily for copying data to
+staging, not designed as backups. One happened to be about six hours old
+because an engineer had taken it manually that afternoon.</li>
+<li>The replica, as above, was gone.</li>
+</ul></li>
+<li><strong>The restore.</strong> They restored from the six-hour-old
+staging snapshot. Copying it to production over slow, throttled disks
+took about 18 hours. They bumped database sequences by 100,000 so new
+IDs wouldn’t collide with any that users had seen during the lost
+window, and restored webhooks separately. Data from roughly 17:20 to
+23:30 UTC was lost: GitLab estimated at least 5,000 projects, 5,000
+comments and about 700 new user accounts. Git repositories and wikis
+weren’t affected.</li>
+<li><strong>The response.</strong> GitLab livestreamed the recovery and
+published the post-mortem openly, which is why the industry learned so
+much from it. Corrective actions included hourly snapshots, automated
+restore testing, continuous WAL archiving, a backup monitoring dashboard
+and <strong>assigning an owner for data durability</strong>.</li>
+</ul>
+<p>Notice the pattern: every mechanism existed on paper, and each one
+failed for a different mundane reason (version mismatch, email
+filtering, a setting not enabled, a snapshot designed for another
+purpose). None would have been caught without trying to restore.</p>
+<h2 id="restore-is-the-product">7. Restore is the product</h2>
+<p>If you take one practice from this reading, take this: <strong>test
+restores automatically and regularly</strong>, and alert when they
+fail.</p>
+<ul>
+<li><strong>Automated restore verification.</strong> On a schedule
+(daily for critical databases), restore the latest backup into a scratch
+environment, start the database, and run checks: row counts on key
+tables compared with production, the newest record’s timestamp (proves
+RPO), a few application-level queries, <code>pg_amcheck</code> or
+equivalent integrity checks. Record how long the restore took (proves
+RTO). Tear it down.</li>
+<li><strong>Alert on absence, not just failure.</strong> A backup job
+that never runs produces no failure. Monitor “time since last successful
+backup” and “time since last successful restore test” and page when they
+exceed a threshold. Don’t rely on email from cron; GitLab’s lesson is
+that the alert path itself must be tested.</li>
+<li><strong>Game days.</strong> A few times a year, run a realistic
+drill: “a migration dropped the <code>orders</code> table at 14:02;
+restore it.” Use the runbook, time each step, and fix what’s slow or
+unclear. Rotate who leads it so knowledge isn’t held by one person.</li>
+<li><strong>Partial restores.</strong> The most common real request
+isn’t “restore the whole database” but “restore this one customer’s data
+from yesterday” or “recover the rows that bad job deleted.” Practise
+restoring to a side instance and copying specific rows back, and think
+about referential integrity and IDs when you do. Tools that support
+table-level or tenant-level restore save hours.</li>
+<li><strong>Know your bottlenecks.</strong> Restore time is usually
+dominated by copying bytes (network and disk throughput) and replaying
+logs. Measure both. Faster storage for restore targets, parallel restore
+tools, and more frequent base backups (shorter log replay) all reduce
+RTO.</li>
+</ul>
+<h2 id="back-up-more-than-the-database">8. Back up more than the
+database</h2>
+<p>Data loss incidents often involve things nobody thought of as
+data.</p>
+<ul>
+<li><strong>Encryption keys.</strong> If backups are encrypted with a
+KMS key and that key is deleted or the account is lost, the backups are
+unreadable. Keep key material recoverable in the backup account,
+understand your KMS’s deletion waiting period, and make sure restores
+don’t depend on the production account existing.</li>
+<li><strong>Infrastructure and configuration.</strong> Infrastructure as
+code in version control lets you recreate the environment; without it, a
+restore produces a database with nowhere to run. UniSuper’s recovery
+included restoring network and security configuration, not just
+data.</li>
+<li><strong>Secrets and certificates.</strong> Recovering into a new
+account or region needs credentials, DNS control and certificates.</li>
+<li><strong>Object storage and files.</strong> User uploads in buckets
+need versioning, replication and isolated copies like databases do.</li>
+<li><strong>Kubernetes state.</strong> etcd snapshots, or better,
+declarative manifests in Git plus backups of persistent volumes (tools
+such as Velero).</li>
+<li><strong>SaaS data.</strong> Source code hosting, issue trackers,
+documents and CRM data live in someone else’s system under a shared
+responsibility model. Most SaaS providers protect against their own
+hardware failure, not against your admin deleting a workspace.</li>
+</ul>
+<h2 id="retention-privacy-and-cost">9. Retention, privacy and cost</h2>
+<p>Backups keep data you may be obliged to delete. A user who exercises
+a right to erasure under GDPR has their data in last month’s backups
+too. Common approaches: keep retention as short as recovery needs allow,
+document that backups expire on a schedule, and for strong guarantees
+use <strong>crypto-shredding</strong> (encrypt each user’s or tenant’s
+data with its own key and destroy the key to make all copies
+unreadable). Backups also need the same access controls and encryption
+as production, because a stolen backup is a data breach.</p>
+<p>Cost scales with copies × size × retention. Tiered storage (recent
+backups on fast storage, older ones on archive classes), incremental
+backups and compression keep it reasonable. But compare the cost with
+the price of losing the data, and spend on the copies that cover gaps in
+section 1, not on a fifth copy that protects against hardware failure
+again.</p>
+<h2 id="disaster-recovery-strategies">10. Disaster recovery
+strategies</h2>
+<p>Backups are one end of a spectrum of disaster recovery strategies,
+usually described in four tiers (AWS’s DR whitepaper uses these
+names):</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Strategy</th>
+<th>What runs in the recovery region</th>
+<th>Typical RPO</th>
+<th>Typical RTO</th>
+<th>Cost</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Backup and restore</td>
+<td>Nothing; backups are copied there</td>
+<td>Hours</td>
+<td>Hours to a day</td>
+<td>Lowest</td>
+</tr>
+<tr class="even">
+<td>Pilot light</td>
+<td>Core data replicated; minimal infrastructure ready to scale</td>
+<td>Minutes</td>
+<td>Tens of minutes to hours</td>
+<td>Low</td>
+</tr>
+<tr class="odd">
+<td>Warm standby</td>
+<td>A scaled-down but working copy of the system</td>
+<td>Seconds to minutes</td>
+<td>Minutes</td>
+<td>Medium</td>
+</tr>
+<tr class="even">
+<td>Multi-site active-active</td>
+<td>Full capacity serving traffic in several regions</td>
+<td>Near zero</td>
+<td>Near zero</td>
+<td>Highest</td>
+</tr>
+</tbody>
+</table>
+<p>Replication-based strategies improve RTO and RPO for site loss but
+don’t replace backups, for the same reason replicas don’t: a bad write
+or an attacker’s deletion is replicated to every region. Every tier
+still needs point-in-time backups and an isolated copy. And the failover
+itself needs practice; a standby region that has never taken traffic has
+probably drifted from production.</p>
+<h2 id="a-checklist">11. A checklist</h2>
+<ol type="1">
+<li>For each important datastore, list the six failure types and the
+copy that survives each.</li>
+<li>Agree RPO and RTO with the business, per system.</li>
+<li>Use continuous log archiving with PITR for databases where RPO is
+under a day; take base backups often enough to keep log replay
+short.</li>
+<li>Keep at least one copy in a separate account with separate
+credentials, and make it immutable (Object Lock or equivalent) with
+retention longer than your worst-case detection time.</li>
+<li>Keep a copy in another region; for existential data, consider
+another provider.</li>
+<li>Add delayed replicas or versioning for fast recovery from common
+operator mistakes.</li>
+<li>Restore automatically and regularly, check the data, and record
+restore time; alert on stale backups and stale restore tests through a
+monitored channel.</li>
+<li>Run game days with realistic scenarios, including partial
+restores.</li>
+<li>Back up keys, configuration, secrets, object storage and SaaS data,
+and make sure restores don’t depend on the production account.</li>
+<li>Give data durability a named owner.</li>
+</ol>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>Backups defend against six different failures: hardware, operators,
+bugs, attackers, providers and site disasters. Redundancy covers only
+the first.</li>
+<li>RPO (data you can lose) is set by how often you capture changes; RTO
+(time to recover) by how fast you can restore. Only measured restores
+tell you either.</li>
+<li>Physical base backups plus continuous WAL or binlog archiving give
+point-in-time recovery to any moment. PostgreSQL’s archive command must
+return zero only on success and must not overwrite files; test archiving
+before the first base backup.</li>
+<li>Replication and multi-AZ copy mistakes instantly. Delayed replicas
+and versioning give a cheap undo window, not a backup.</li>
+<li>Isolate and lock at least one copy: separate account, separate
+credentials, immutable storage (S3 Object Lock compliance mode can’t be
+overridden even by root), long retention.</li>
+<li>GitLab (2017) had five mechanisms and none worked; Code Spaces
+(2014) lost backups with its account; UniSuper (2024) survived a
+provider-side deletion because it had backups the deletion didn’t
+reach.</li>
+<li>Test restores automatically, alert on missing backups and restore
+tests, practise partial restores, and back up keys and configuration
+too.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Take your most important database. For each of the six failure
+types, which specific copy would you restore from, how old would it be,
+and who has credentials that could delete it?</li>
+<li>When did someone last restore a production backup end to end, and
+how long did it take? If the answer is “never” or “I don’t know,” what
+would an automated weekly restore test need?</li>
+<li>Your team runs a migration that silently corrupts one column, and
+it’s noticed nine days later. What is the newest backup you could use,
+and how would you recover the good data without losing nine days of
+other writes?</li>
+<li>Which parts of your system (keys, DNS, CI secrets, SaaS tools,
+infrastructure definitions) would you need to restore service in a
+brand-new cloud account? Where are they backed up?</li>
+<li>Is your current disaster recovery tier (backup and restore, pilot
+light, warm standby, active-active) the one your RTO and RPO require?
+What would it cost to move one tier up, and what would it cost not
+to?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>GitLab, “Postmortem of database outage of January 31”, February
+2017.
+https://about.gitlab.com/blog/postmortem-of-database-outage-of-january-31/</li>
+<li>Google Cloud blog, post-incident details on the Google Cloud VMware
+Engine incident affecting UniSuper, May 2024.
+https://cloud.google.com/blog/products/infrastructure/details-of-google-cloud-gcve-incident</li>
+<li>InfoWorld, “Murder in the Amazon cloud” (Code Spaces), June 2014.
+https://www.infoworld.com/article/2608076/murder-in-the-amazon-cloud.html</li>
+<li>PostgreSQL documentation, “Continuous Archiving and Point-in-Time
+Recovery (PITR)”, version 18.
+https://www.postgresql.org/docs/18/continuous-archiving.html</li>
+<li>Amazon S3 User Guide, “Locking objects with Object Lock”.
+https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html</li>
+<li>AWS, “Disaster Recovery of Workloads on AWS: Recovery in the Cloud”
+whitepaper (DR strategy tiers).</li>
+<li>pgBackRest, WAL-G and Barman documentation; Percona XtraBackup
+documentation; Velero documentation.</li>
+<li>Google, <em>Site Reliability Engineering</em> (O’Reilly, 2016),
+chapter 26, “Data Integrity: What You Read Is What You Wrote”.</li>
+<li>Earlier readings on this site: WAL and crash recovery, replication
+and failover, Postgres MVCC, secrets management, Magic Pocket case
+study, cell-based architecture.</li>
+</ul>
+<p><em>Verification note: the GitLab timeline, backup failures,
+data-loss estimates, recovery steps and corrective actions; the UniSuper
+incident details from Google’s report; the Code Spaces account takeover
+and deletions; PostgreSQL’s archiving rules, recovery targets, timelines
+and incremental-backup caveat; and S3 Object Lock’s governance and
+compliance semantics were checked against the cited pages today. The
+PostgreSQL 17 version for incremental backups, managed-database PITR
+windows, MySQL delayed replication, the DR strategy tiers and typical
+RPO/RTO ranges, UniSuper’s roughly two-week member impact (from press
+coverage), and the 3-2-1-1-0 variant are from memory and the cited docs
+rather than re-checked today. The failure taxonomy and checklist are my
+synthesis.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/databases.html">Databases</a><a class="chip" href="/topics/infrastructure.html">Infrastructure</a><a class="chip" href="/topics/security.html">Security</a></div>
+          <div class="daynav"><a href="/reading/notification-systems.html"><div class="kicker">← Older · Dec 24</div><div class="t">Designing a notification system: push, fan-out and deciding not to send</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>

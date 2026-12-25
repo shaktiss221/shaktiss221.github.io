@@ -1,0 +1,50 @@
+<svg viewBox="0 0 760 410" role="img" aria-label="Point-in-time recovery timeline. Full base backups are taken weekly and incremental backups daily, while the WAL archive streams changes continuously. A bad change at 14:02 on Thursday is followed by detection at 14:20. Recovery restores the latest base and incrementals before the bad change, then replays archived WAL up to 14:01:59. RPO is the data lost between the recovery point and the incident; RTO is the time from the incident until service is restored. Below, three copy tiers: replicas protect against hardware failure only, backups in the same account protect against bad changes, and immutable copies in a separate account protect against account compromise and provider mistakes." font-size="13"><defs><marker id="br1225" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Point-in-time recovery: base backups plus a continuous log</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Restore the newest base before the mistake, replay the log to just before it, then measure what you lost (RPO) and how long it took (RTO).</text>
+<line x1="130" y1="196" x2="736" y2="196" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<line x1="130.0" y1="192" x2="130.0" y2="200" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="130.0" y="214" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">Sun 00:00</text>
+<line x1="255.3793103448276" y1="192" x2="255.3793103448276" y2="200" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="255.3793103448276" y="214" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">Mon 00:00</text>
+<line x1="380.7586206896552" y1="192" x2="380.7586206896552" y2="200" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="380.7586206896552" y="214" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">Tue 00:00</text>
+<line x1="506.1379310344828" y1="192" x2="506.1379310344828" y2="200" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="506.1379310344828" y="214" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">Wed 00:00</text>
+<line x1="631.5172413793103" y1="192" x2="631.5172413793103" y2="200" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="631.5172413793103" y="214" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">Thu 00:00</text>
+<text x="24" y="98" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Base backups</text>
+<text x="24" y="146" font-size="11" font-weight="600" fill="var(--cds-text-primary)">WAL archive</text>
+<rect x="107.22413793103448" y="80" width="56" height="26" rx="5" fill="var(--cds-chart-categorical-2)" fill-opacity="0.35" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="135.22413793103448" y="97" text-anchor="middle" font-size="10" font-weight="600" fill="var(--cds-text-primary)">full</text>
+<rect x="238.6034482758621" y="80" width="44" height="26" rx="5" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="260.6034482758621" y="97" text-anchor="middle" font-size="10" font-weight="600" fill="var(--cds-text-primary)">incr</text>
+<rect x="363.98275862068965" y="80" width="44" height="26" rx="5" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="385.98275862068965" y="97" text-anchor="middle" font-size="10" font-weight="600" fill="var(--cds-text-primary)">incr</text>
+<rect x="489.3620689655172" y="80" width="44" height="26" rx="5" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="511.3620689655172" y="97" text-anchor="middle" font-size="10" font-weight="600" fill="var(--cds-text-primary)">incr</text>
+<rect x="614.7413793103449" y="80" width="44" height="26" rx="5" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="636.7413793103449" y="97" text-anchor="middle" font-size="10" font-weight="600" fill="var(--cds-text-primary)">incr</text>
+<rect x="130" y="136" width="606" height="14" rx="4" fill="var(--cds-chart-categorical-4)" fill-opacity="0.3" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></rect>
+<text x="433.0" y="128" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">every committed change, shipped every few seconds or per 16 MB segment</text>
+<line x1="704.8118965517242" y1="70" x2="704.8118965517242" y2="196" stroke="var(--cds-chart-categorical-3)" stroke-width="2"></line>
+<text x="700.8118965517242" y="68" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--cds-chart-categorical-3)">bad DELETE, Thu 14:02</text>
+<text x="24" y="248" font-size="11" font-weight="600" fill="var(--cds-text-primary)">Restore</text>
+<line x1="135.22413793103448" y1="244" x2="511.3620689655172" y2="244" stroke="var(--cds-chart-categorical-2)" stroke-width="3"></line>
+<text x="323.2931034482758" y="238" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">restore full, then apply Mon to Thu incrementals</text>
+<line x1="511.3620689655172" y1="244" x2="701.8118965517242" y2="244" stroke="var(--cds-chart-categorical-4)" stroke-width="3" marker-end="url(#br1225)"></line>
+<text x="696.8118965517242" y="260" text-anchor="end" font-size="10" fill="var(--cds-text-secondary)">replay WAL to 14:01:59</text>
+<text x="130" y="280" font-size="10.5" fill="var(--cds-text-primary)"><tspan font-weight="600">RPO</tspan> (data lost): seconds with WAL archiving; about 13 hours (Thu 01:00 to 14:02) with nightly backups only.</text>
+<text x="130" y="298" font-size="10.5" fill="var(--cds-text-primary)"><tspan font-weight="600">RTO</tspan> (time to recover): from 14:02 until service is back, dominated by copying the base and replaying the log.</text>
+<rect x="24" y="318" width="228" height="62" rx="7" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="138" y="340" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Replicas and multi-AZ</text>
+<text x="138" y="358" text-anchor="middle" font-size="9.8" fill="var(--cds-text-secondary)">survive a dead disk or host</text>
+<text x="138" y="371" text-anchor="middle" font-size="9.8" fill="var(--cds-text-secondary)">copy every mistake instantly</text>
+<rect x="264" y="318" width="228" height="62" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="378" y="340" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Backups and PITR, same account</text>
+<text x="378" y="358" text-anchor="middle" font-size="9.8" fill="var(--cds-text-secondary)">undo bad deploys, deletes, corruption</text>
+<rect x="504" y="318" width="228" height="62" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="618" y="340" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Immutable copy, separate account</text>
+<text x="618" y="358" text-anchor="middle" font-size="9.8" fill="var(--cds-text-secondary)">survives stolen credentials</text>
+<text x="618" y="371" text-anchor="middle" font-size="9.8" fill="var(--cds-text-secondary)">ransomware and provider error</text>
+<text x="24" y="400" font-size="10.5" fill="var(--cds-text-secondary)">Each tier protects against failures the tier to its left cannot. GitLab in 2017 effectively had only the first; Code Spaces in 2014 lacked the third.</text>
+</svg>
