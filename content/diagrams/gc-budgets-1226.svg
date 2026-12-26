@@ -1,0 +1,28 @@
+<svg viewBox="0 0 760 400" role="img" aria-label="Two heap-over-time charts. Left: with GOGC=100 and a live heap of about 400 MB, the heap grows to about 800 MB and is collected, so GC runs very often, making a dense sawtooth far below the 4 GB container limit. Right: with a memory limit set to about 3.6 GB and GOGC off, the heap grows close to the limit before each collection, so GC runs rarely, trading memory for CPU. The live heap is the same flat line in both. A note warns that if the live heap itself approaches the limit, GC runs continuously, which the Go runtime caps at about half the CPU." font-size="13">
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">The same service, two GC budgets: frequency is a memory-for-CPU trade</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Each drop is one GC cycle. The live heap (what survives) is identical; only how much garbage you let accumulate changes.</text>
+<text x="70" y="72" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">GOGC=100, no memory limit</text>
+<line x1="70" y1="306" x2="400" y2="306" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<line x1="70" y1="84" x2="70" y2="306" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="400" y="322" text-anchor="end" font-size="10" fill="var(--cds-text-secondary)">time →</text>
+<text x="75" y="90" font-size="10" fill="var(--cds-text-secondary)">heap</text>
+<line x1="70" y1="100" x2="400" y2="100" stroke="var(--cds-chart-categorical-3)" stroke-width="1.3" stroke-dasharray="5 3"></line>
+<text x="400" y="95" text-anchor="end" font-size="10" fill="var(--cds-chart-categorical-3)">container limit 4 GB</text>
+<line x1="70" y1="266" x2="400" y2="266" stroke="var(--cds-chart-categorical-1)" stroke-width="2"></line>
+<text x="76" y="280" font-size="10" fill="var(--cds-chart-categorical-1)">live heap ≈ 400 MB</text>
+<polyline points="70.0,266 84.5,226 84.5,266 85.0,266 99.5,226 99.5,266 100.0,266 114.5,226 114.5,266 115.0,266 129.6,226 129.6,266 130.0,266 144.6,226 144.6,266 145.0,266 159.6,226 159.6,266 160.0,266 174.6,226 174.6,266 175.0,266 189.6,226 189.6,266 190.0,266 204.6,226 204.6,266 205.0,266 219.6,226 219.6,266 220.0,266 234.6,226 234.6,266 235.0,266 249.6,226 249.6,266 250.0,266 264.6,226 264.6,266 265.0,266 279.6,226 279.6,266 280.0,266 294.6,226 294.6,266 295.0,266 309.6,226 309.6,266 310.0,266 324.6,226 324.6,266 325.0,266 339.6,226 339.6,266 340.0,266 354.6,226 354.6,266 355.0,266 369.6,226 369.6,266 370.0,266 384.6,226 384.6,266 385.0,266 399.6,226 399.6,266" fill="none" stroke="var(--cds-chart-categorical-2)" stroke-width="1.6"></polyline>
+<text x="235.0" y="340" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">many cycles: low memory, high GC CPU</text>
+<text x="420" y="72" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">GOMEMLIMIT=3.6GiB, GOGC=off</text>
+<line x1="420" y1="306" x2="750" y2="306" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<line x1="420" y1="84" x2="420" y2="306" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="750" y="322" text-anchor="end" font-size="10" fill="var(--cds-text-secondary)">time →</text>
+<text x="425" y="90" font-size="10" fill="var(--cds-text-secondary)">heap</text>
+<line x1="420" y1="100" x2="750" y2="100" stroke="var(--cds-chart-categorical-3)" stroke-width="1.3" stroke-dasharray="5 3"></line>
+<text x="750" y="95" text-anchor="end" font-size="10" fill="var(--cds-chart-categorical-3)">soft limit 3.6 GB (10% headroom)</text>
+<line x1="420" y1="266" x2="750" y2="266" stroke="var(--cds-chart-categorical-1)" stroke-width="2"></line>
+<text x="426" y="280" font-size="10" fill="var(--cds-chart-categorical-1)">live heap ≈ 400 MB</text>
+<polyline points="420.0,266 526.7,116 526.7,266 530.0,266 636.7,116 636.7,266 640.0,266 746.7,116 746.7,266" fill="none" stroke="var(--cds-chart-categorical-2)" stroke-width="1.6"></polyline>
+<text x="585.0" y="340" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">few cycles: high memory, low GC CPU</text>
+<text x="24" y="368" font-size="10.5" fill="var(--cds-text-secondary)">Twitch got the right-hand shape in 2019 with a 10 GiB "ballast" allocation (GC cycles down ~99%, CPU down ~30%); Go 1.19's GOMEMLIMIT does it directly.</text>
+<text x="24" y="386" font-size="10.5" fill="var(--cds-text-secondary)">Danger: if the live heap nears the limit, GC runs back to back. Go caps GC CPU at about 50% to avoid a death spiral, so memory overshoots instead.</text>
+</svg>

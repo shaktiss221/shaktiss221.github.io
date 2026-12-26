@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Garbage collection and tail latency in backend services · The Daily Commit</title>
+  <meta name="description" content="How garbage collectors affect the latency, CPU and memory of real services, and what to do about it. Covers the three-way trade-off between pauses, CPU and footprint, how tracing collectors work (roots, marking, generations, barriers, concurrent and moving collectors), Go&#x27;s GC in detail (GOGC, assists, the two-minute forced cycle, GOMEMLIMIT and its death-spiral guard), case studies from Twitch&#x27;s memory ballast, Uber&#x27;s 70K-core GC tuning and Discord&#x27;s Read States rewrite, the JVM&#x27;s G1 and Generational ZGC (and Netflix&#x27;s switch), other runtimes, how to measure GC impact, how to allocate less, and architectural fixes such as moving big caches out of the heap.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Garbage collection and tail latency in backend services</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>18 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#the-three-costs">The three costs</a><a href="#how-tracing-collectors-work">How tracing collectors work</a><a href="#gos-collector-in-detail">Go’s collector in detail</a><a href="#three-go-case-studies">Three Go case studies</a><a href="#the-jvm-from-g1-to-generational-zgc">The JVM: from G1 to
+Generational ZGC</a><a href="#other-runtimes-in-brief">Other runtimes in brief</a><a href="#measuring-gc-impact">Measuring GC impact</a><a href="#allocate-less">Allocate less</a><a href="#architectural-fixes">Architectural fixes</a><a href="#a-practical-checklist">A practical checklist</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 18 min left</div>
+      </nav>
+      <article class="article" data-slug="gc-tail-latency" data-minutes="18">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/infrastructure.html">Infrastructure</a> · December 26, 2026 · 18 min</div>
+        <h1>Garbage collection and tail latency in backend services</h1>
+        <p class="dek">How garbage collectors affect the latency, CPU and memory of real services, and what to do about it. Covers the three-way trade-off between pauses, CPU and footprint, how tracing collectors work (roots, marking, generations, barriers, concurrent and moving collectors), Go&#x27;s GC in detail (GOGC, assists, the two-minute forced cycle, GOMEMLIMIT and its death-spiral guard), case studies from Twitch&#x27;s memory ballast, Uber&#x27;s 70K-core GC tuning and Discord&#x27;s Read States rewrite, the JVM&#x27;s G1 and Generational ZGC (and Netflix&#x27;s switch), other runtimes, how to measure GC impact, how to allocate less, and architectural fixes such as moving big caches out of the heap.</p>
+<p>In 2019, Discord noticed that one of its hottest services, the one
+that tracks which messages each user has read, showed latency and CPU
+spikes like clockwork, about every two minutes. The code was fine. The
+cause was the Go runtime forcing a garbage collection at least every two
+minutes, which then had to scan a cache of millions of entries. The same
+year Twitch found its API gateway running 8 to 10 GC cycles per second
+on a heap of under 450 MB, on machines with 64 GB of RAM, and cut CPU by
+about 30% with a one-line trick. Two years later Uber reported saving
+about 70,000 CPU cores by tuning GC across a few dozen Go services.
+Garbage collection is easy to ignore because it is automatic, but in a
+service it decides a surprising share of your CPU bill, your p99 latency
+and how much memory you provision. This reading explains how collectors
+work, how Go’s and the JVM’s behave in production, what those case
+studies actually did, and how to diagnose and fix GC problems without
+guessing.</p>
+<h2 id="the-three-costs">1. The three costs</h2>
+<p>Every garbage collector trades between three things:</p>
+<ul>
+<li><strong>Latency (pauses).</strong> Time when application threads are
+stopped or slowed so the collector can work. Visible as p99 and p999
+spikes.</li>
+<li><strong>Throughput (CPU).</strong> The share of CPU spent on
+collection instead of your code. Visible as higher utilisation and more
+machines.</li>
+<li><strong>Footprint (memory).</strong> How much extra memory the
+collector needs beyond the live data, so garbage can accumulate between
+cycles. Visible as larger containers.</li>
+</ul>
+<p>You can improve any two at the expense of the third. A collector that
+runs rarely uses little CPU but needs lots of memory; one that keeps
+memory tight runs often and burns CPU; one that never stops the
+application does more work concurrently, using barriers and extra CPU.
+Most GC tuning is choosing a point on this triangle deliberately rather
+than by accident.</p>
+<p>Two numbers describe your workload’s side of the equation:</p>
+<ul>
+<li><strong>Allocation rate:</strong> bytes allocated per second. More
+allocation means more garbage, which means more frequent
+collections.</li>
+<li><strong>Live heap:</strong> bytes still reachable after a
+collection. Marking cost grows with the live heap and especially with
+the number of pointers in it.</li>
+</ul>
+<p>A service with a small live heap and a high allocation rate (a
+typical stateless API) collects often but cheaply. A service with a
+large, pointer-heavy live heap (an in-process cache) has expensive
+cycles, even if they’re rare. They need different fixes.</p>
+<h2 id="how-tracing-collectors-work">2. How tracing collectors work</h2>
+<p>Most managed runtimes (Go, the JVM, .NET, JavaScript engines) use
+<strong>tracing</strong> collectors:</p>
+<ol type="1">
+<li><strong>Roots.</strong> Start from what the program can reach
+directly: global variables, thread stacks, registers.</li>
+<li><strong>Mark.</strong> Follow every pointer from the roots, marking
+each object reached. Anything unmarked at the end is garbage.</li>
+<li><strong>Reclaim.</strong> Either <strong>sweep</strong> (put
+unmarked memory on free lists, leaving live objects where they are) or
+<strong>compact/evacuate</strong> (copy live objects together so free
+memory is contiguous and fragmentation disappears).</li>
+</ol>
+<p>Several design choices build on this:</p>
+<ul>
+<li><strong>Generational collection.</strong> The <em>weak generational
+hypothesis</em>, as JEP 439 puts it: “young objects tend to die young,
+while old objects tend to stick around.” Collecting a small young
+generation often is cheap and frees a lot; the old generation is
+collected rarely. Most JVM collectors are generational.</li>
+<li><strong>Concurrent collection.</strong> Instead of stopping the
+world for the whole mark, the collector marks while the application
+runs. Because the application keeps changing pointers, the runtime
+inserts <strong>barriers</strong>: small pieces of code run on pointer
+writes (write barriers) or reads (load barriers) so the collector
+doesn’t miss objects. Concurrency shortens pauses at the cost of barrier
+overhead and extra CPU.</li>
+<li><strong>Moving versus non-moving.</strong> Moving collectors
+defragment and allow fast bump-pointer allocation, but must update every
+reference to moved objects. Non-moving collectors (like Go’s) are
+simpler and interoperate easily with native code, but can fragment.</li>
+</ul>
+<p>The alternative to tracing is <strong>reference counting</strong>
+(Python’s main mechanism, Swift, Rust’s
+<code>Rc</code>/<code>Arc</code>): each object tracks how many
+references it has and is freed when the count reaches zero. That gives
+predictable, incremental reclamation but costs a counter update on every
+reference change and can’t free cycles without a backup tracing
+collector.</p>
+<h2 id="gos-collector-in-detail">3. Go’s collector in detail</h2>
+<p>Go’s GC is a <strong>concurrent, non-moving mark-sweep</strong>
+collector, tuned for low pauses rather than maximum throughput. The
+official GC guide is the best reference; the parts that matter for
+services:</p>
+<p><strong>When a cycle starts: GOGC.</strong> The runtime sets a heap
+target:</p>
+<blockquote>
+<p>Target heap memory = Live heap + (Live heap + GC roots) × GOGC /
+100</p>
+</blockquote>
+<p>With the default GOGC of 100, the heap may grow to roughly twice the
+live heap (plus roots) before the next cycle. The guide’s rule of thumb:
+doubling GOGC roughly doubles heap overhead and halves GC CPU cost. GOGC
+is the dial between footprint and CPU.</p>
+<p><strong>What a cycle costs.</strong> During marking, the collector
+aims to use <strong>25% of available CPU</strong> in background workers.
+If the application allocates faster than marking can keep up, goroutines
+that allocate are drafted into <strong>mark assists</strong>, doing GC
+work before their allocation proceeds. That’s where GC latency often
+comes from in Go: not long pauses, but requests that happen to allocate
+during a busy mark phase getting slower. Stop-the-world pauses are
+brief, and the guide notes they scale more with GOMAXPROCS (how many
+goroutines must be stopped) than with heap size.</p>
+<p><strong>The two-minute forced cycle.</strong> If no GC has run for
+about two minutes, the runtime forces one. For most services this is
+invisible. For a service with a huge live heap and little allocation, it
+means a full mark of everything every two minutes, which is exactly what
+Discord saw.</p>
+<p><strong>GOMEMLIMIT.</strong> Before Go 1.19, GOGC was the only dial,
+and it’s relative: a service with a 400 MB live heap and GOGC=100
+collects at about 800 MB, even in a 4 GB container. Go 1.19 added a
+<strong>soft memory limit</strong> (<code>GOMEMLIMIT</code> or
+<code>debug.SetMemoryLimit</code>). When total Go-managed memory
+approaches it, the GC runs more often regardless of GOGC. Combined with
+<code>GOGC=off</code>, the heap grows right up to the limit before
+collecting, minimising GC frequency while staying within the
+container.</p>
+<figure class="diagram"><svg viewBox="0 0 760 400" role="img" aria-label="Two heap-over-time charts. Left: with GOGC=100 and a live heap of about 400 MB, the heap grows to about 800 MB and is collected, so GC runs very often, making a dense sawtooth far below the 4 GB container limit. Right: with a memory limit set to about 3.6 GB and GOGC off, the heap grows close to the limit before each collection, so GC runs rarely, trading memory for CPU. The live heap is the same flat line in both. A note warns that if the live heap itself approaches the limit, GC runs continuously, which the Go runtime caps at about half the CPU." font-size="13">
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">The same service, two GC budgets: frequency is a memory-for-CPU trade</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Each drop is one GC cycle. The live heap (what survives) is identical; only how much garbage you let accumulate changes.</text>
+<text x="70" y="72" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">GOGC=100, no memory limit</text>
+<line x1="70" y1="306" x2="400" y2="306" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<line x1="70" y1="84" x2="70" y2="306" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="400" y="322" text-anchor="end" font-size="10" fill="var(--cds-text-secondary)">time →</text>
+<text x="75" y="90" font-size="10" fill="var(--cds-text-secondary)">heap</text>
+<line x1="70" y1="100" x2="400" y2="100" stroke="var(--cds-chart-categorical-3)" stroke-width="1.3" stroke-dasharray="5 3"></line>
+<text x="400" y="95" text-anchor="end" font-size="10" fill="var(--cds-chart-categorical-3)">container limit 4 GB</text>
+<line x1="70" y1="266" x2="400" y2="266" stroke="var(--cds-chart-categorical-1)" stroke-width="2"></line>
+<text x="76" y="280" font-size="10" fill="var(--cds-chart-categorical-1)">live heap ≈ 400 MB</text>
+<polyline points="70.0,266 84.5,226 84.5,266 85.0,266 99.5,226 99.5,266 100.0,266 114.5,226 114.5,266 115.0,266 129.6,226 129.6,266 130.0,266 144.6,226 144.6,266 145.0,266 159.6,226 159.6,266 160.0,266 174.6,226 174.6,266 175.0,266 189.6,226 189.6,266 190.0,266 204.6,226 204.6,266 205.0,266 219.6,226 219.6,266 220.0,266 234.6,226 234.6,266 235.0,266 249.6,226 249.6,266 250.0,266 264.6,226 264.6,266 265.0,266 279.6,226 279.6,266 280.0,266 294.6,226 294.6,266 295.0,266 309.6,226 309.6,266 310.0,266 324.6,226 324.6,266 325.0,266 339.6,226 339.6,266 340.0,266 354.6,226 354.6,266 355.0,266 369.6,226 369.6,266 370.0,266 384.6,226 384.6,266 385.0,266 399.6,226 399.6,266" fill="none" stroke="var(--cds-chart-categorical-2)" stroke-width="1.6"></polyline>
+<text x="235.0" y="340" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">many cycles: low memory, high GC CPU</text>
+<text x="420" y="72" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">GOMEMLIMIT=3.6GiB, GOGC=off</text>
+<line x1="420" y1="306" x2="750" y2="306" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<line x1="420" y1="84" x2="420" y2="306" stroke="var(--cds-chart-axis)" stroke-width="1"></line>
+<text x="750" y="322" text-anchor="end" font-size="10" fill="var(--cds-text-secondary)">time →</text>
+<text x="425" y="90" font-size="10" fill="var(--cds-text-secondary)">heap</text>
+<line x1="420" y1="100" x2="750" y2="100" stroke="var(--cds-chart-categorical-3)" stroke-width="1.3" stroke-dasharray="5 3"></line>
+<text x="750" y="95" text-anchor="end" font-size="10" fill="var(--cds-chart-categorical-3)">soft limit 3.6 GB (10% headroom)</text>
+<line x1="420" y1="266" x2="750" y2="266" stroke="var(--cds-chart-categorical-1)" stroke-width="2"></line>
+<text x="426" y="280" font-size="10" fill="var(--cds-chart-categorical-1)">live heap ≈ 400 MB</text>
+<polyline points="420.0,266 526.7,116 526.7,266 530.0,266 636.7,116 636.7,266 640.0,266 746.7,116 746.7,266" fill="none" stroke="var(--cds-chart-categorical-2)" stroke-width="1.6"></polyline>
+<text x="585.0" y="340" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">few cycles: high memory, low GC CPU</text>
+<text x="24" y="368" font-size="10.5" fill="var(--cds-text-secondary)">Twitch got the right-hand shape in 2019 with a 10 GiB "ballast" allocation (GC cycles down ~99%, CPU down ~30%); Go 1.19's GOMEMLIMIT does it directly.</text>
+<text x="24" y="386" font-size="10.5" fill="var(--cds-text-secondary)">Danger: if the live heap nears the limit, GC runs back to back. Go caps GC CPU at about 50% to avoid a death spiral, so memory overshoots instead.</text>
+</svg></figure>
+<p>Two cautions from the guide:</p>
+<ul>
+<li><strong>The death spiral guard.</strong> If the live heap itself
+approaches the limit, the GC would run back to back and starve the
+application. To prevent that, Go caps GC CPU at roughly 50% (over a
+window of 2 × GOMAXPROCS CPU-seconds), letting memory exceed the limit
+instead. If you’re near the limit, you’ll be slow and then OOM-killed,
+so the limit is not a substitute for enough memory.</li>
+<li><strong>Leave headroom.</strong> Set the limit about 5 to 10% below
+the container’s limit, since not all memory is Go heap, and don’t use
+<code>GOGC=off</code> with a limit if the process shares memory with
+other programs.</li>
+</ul>
+<p>Go 1.25 also made the default GOMAXPROCS respect the container’s CPU
+limit (covered in the containers reading), which matters because GC
+background workers are sized from it.</p>
+<h2 id="three-go-case-studies">4. Three Go case studies</h2>
+<h3 id="twitch-the-memory-ballast-2019">Twitch: the memory ballast
+(2019)</h3>
+<p>Twitch’s API gateway, Visage, ran on machines with 64 GiB of memory,
+but its live heap averaged under about 450 MiB. With GOGC=100, that
+meant collecting every time the heap hit roughly double that: <strong>8
+to 10 GC cycles per second</strong>, 400 to 600 a minute, and the mark
+assists that came with them.</p>
+<p>Ross Engers’s fix was a “ballast”: allocate a 10 GiB byte slice at
+startup and never touch it. Because the slice is part of the live heap,
+the GC target jumps to about 20 GiB, so cycles become rare. Because the
+slice is never written, the operating system never backs it with
+physical pages: it shows up in virtual size but not resident memory. The
+result was <strong>roughly 99% fewer GC cycles, about 30% less CPU per
+host and about 45% better p99 latency at peak</strong>.</p>
+<p>The ballast was a clever hack for a missing feature. GOMEMLIMIT,
+added three years later, does the same thing explicitly and safely: tell
+the runtime how much memory it may use.</p>
+<h3 id="uber-tuning-gogc-across-a-fleet-2021">Uber: tuning GOGC across a
+fleet (2021)</h3>
+<p>Uber’s Maps production engineering team found that GC was the top CPU
+consumer for most of its mission-critical Go services. Rather than
+hand-tune each service, Cristian Velazquez’s team built
+<strong>GOGCTuner</strong>, a library that computes GOGC dynamically
+from the container’s memory limit (read from the cgroup, or set by the
+owner) and adjusts it at runtime. It targets a hard ceiling of 70% of
+the limit by default, to leave room against OOMs, and re-evaluates on
+each GC cycle using a finaliser trick rather than a timer.</p>
+<p>The December 2021 post reports about <strong>70,000 cores
+saved</strong> across a few dozen services, with examples like a
+<strong>65% reduction in p99 CPU</strong> for an observability service
+and <strong>30% for an Uber Eats service</strong>. The approach is
+essentially a precursor of GOMEMLIMIT: let the heap grow into memory
+you’ve already paid for, instead of collecting early and paying in
+CPU.</p>
+<h3 id="discord-when-tuning-isnt-enough-2020">Discord: when tuning isn’t
+enough (2020)</h3>
+<p>Discord’s Read States service tracks, for every user and channel,
+which messages have been read. It sits on the hot path for connecting,
+sending and reading messages, and keeps a large LRU cache of read-state
+entries in memory to avoid database hits.</p>
+<p>Jesse Howarth’s February 2020 post describes the problem: latency and
+CPU spikes roughly every two minutes, traced to Go’s forced collection
+having to scan the enormous cache. Shrinking the cache made the spikes
+smaller but raised p99 because more requests missed the cache and went
+to the database. They tried Go versions 1.8 to 1.10 without
+improvement.</p>
+<p>They rewrote the service in Rust, which has no garbage collector:
+memory is freed deterministically when its owner goes out of scope. The
+Rust version “had no latency spikes” in load testing, beat Go on
+latency, CPU and memory, and let them grow the cache to 8 million read
+states with average response times in microseconds.</p>
+<p>The lesson isn’t “rewrite in Rust.” It’s that <strong>a GC’d runtime
+holding a very large, long-lived, pointer-rich data structure pays to
+scan it repeatedly</strong>, and tuning only moves the cost around.
+Other options in Go would have been storing the cache in pointer-free
+structures (so the GC has nothing to trace inside it), moving it
+off-heap, or out of process. Discord chose a language change because the
+service was small, hot and worth it.</p>
+<h2 id="the-jvm-from-g1-to-generational-zgc">5. The JVM: from G1 to
+Generational ZGC</h2>
+<p>The JVM offers several collectors, all generational in their current
+forms:</p>
+<ul>
+<li><strong>Serial and Parallel.</strong> Stop-the-world collectors.
+Parallel maximises throughput for batch jobs where pauses don’t
+matter.</li>
+<li><strong>G1 (Garbage-First).</strong> The default since JDK 9. It
+divides the heap into regions, collects the young generation in short
+pauses, and does most old-generation marking concurrently, then
+evacuates the regions with the most garbage first. It aims for a
+configurable pause-time goal and is a sensible default for most
+services.</li>
+<li><strong>ZGC.</strong> A concurrent, compacting collector designed
+for very low pauses on heaps from hundreds of megabytes to many
+terabytes. It uses load barriers and coloured pointers so it can
+relocate objects while the application runs. <strong>Generational
+ZGC</strong> (JEP 439, delivered in JDK 21) added generations; its goals
+include pause times under 1 ms with lower CPU and heap overhead than the
+original. In the JEP’s Cassandra benchmark, generational ZGC needed a
+quarter of the heap and reached four times the throughput of
+non-generational ZGC, with pauses still under 1 ms. Follow-up JEPs made
+generational mode the default (JEP 474) and removed the non-generational
+mode (JEP 490).</li>
+<li><strong>Shenandoah.</strong> Another concurrent compacting collector
+with similar goals, developed by Red Hat.</li>
+</ul>
+<p><strong>Netflix’s switch.</strong> In a 2024 post, Netflix explained
+that it switched its default from G1 to <strong>Generational
+ZGC</strong> on JDK 21 and later, citing the benefits of concurrent
+collection, and that more than half of its critical streaming video
+services were running on it. Concurrent collection matters for services
+like these because a long pause on one instance doesn’t just slow a
+request: it can push callers past their timeouts, trigger retries and
+show up as errors. The full Netflix post also argues that the old
+assumption that concurrent collectors cost a lot of throughput deserves
+re-testing on modern JDKs.</p>
+<p><strong>JVM in containers.</strong> Modern JVMs read cgroup limits
+(container support has been on by default since JDK 10 and 8u191), but
+defaults are conservative: the default maximum heap is a fraction of the
+container’s memory. Set it explicitly with
+<code>-XX:MaxRAMPercentage</code> (commonly 70 to 80%) or
+<code>-Xmx</code>, leaving room for metaspace, thread stacks, direct
+buffers and the JIT. Setting <code>-Xms</code> equal to
+<code>-Xmx</code> avoids resizing costs and makes memory use
+predictable.</p>
+<h2 id="other-runtimes-in-brief">6. Other runtimes in brief</h2>
+<ul>
+<li><strong>.NET</strong> has workstation and server GC modes; server GC
+uses a heap and collector thread per core for throughput, with
+background (concurrent) collection for the old generation.
+Container-aware limits are built in.</li>
+<li><strong>Node.js (V8)</strong> uses a generational collector with a
+fast young-generation scavenger and a mostly concurrent, incremental
+old-generation collector. Old-space size defaults may not match your
+container; <code>--max-old-space-size</code> sets it. Long synchronous
+work and large heaps both hurt latency because Node runs on one main
+thread.</li>
+<li><strong>Python (CPython)</strong> uses reference counting plus a
+generational cycle collector. In 2017 Instagram wrote about disabling
+the cycle collector in its prefork Django servers: collections touched
+objects and broke copy-on-write memory sharing between worker processes,
+and turning it off (and later “freezing” startup objects, which became
+<code>gc.freeze()</code> in Python 3.7) improved memory sharing and
+efficiency. A rare case where the fix for GC cost was fewer collections
+at the cost of leaking cycles until the worker restarted.</li>
+<li><strong>Rust and C++</strong> have no tracing GC, so no GC pauses,
+but they still have allocation costs and fragmentation. Allocator choice
+(jemalloc, mimalloc) matters, and freeing a huge structure all at once
+can itself cause a latency spike.</li>
+</ul>
+<h2 id="measuring-gc-impact">7. Measuring GC impact</h2>
+<p>Before tuning, find out whether GC is actually the problem. Signals
+to collect:</p>
+<ul>
+<li><strong>GC CPU fraction.</strong> How much CPU goes to GC. Go:
+<code>runtime/metrics</code>
+(<code>/cpu/classes/gc/total:cpu-seconds</code>) or
+<code>GODEBUG=gctrace=1</code>, which prints a line per cycle with heap
+sizes and CPU. JVM: GC logs (<code>-Xlog:gc*</code>) or JDK Flight
+Recorder.</li>
+<li><strong>Pause and assist time.</strong> A histogram of
+stop-the-world pauses (Go exposes
+<code>/sched/pauses/total/gc:seconds</code>; JVM GC logs report pause
+durations). In Go, also look at mark assist time in execution traces,
+because assists slow requests without showing as pauses.</li>
+<li><strong>Allocation rate and live heap.</strong> Heap after GC (the
+live heap) and bytes allocated per second. A rising live heap is a leak
+or a growing cache; a high allocation rate is a code-level
+opportunity.</li>
+<li><strong>Correlation with latency.</strong> Overlay GC events on p99
+latency. If spikes line up with cycles, GC is involved. If they don’t,
+look elsewhere (CPU throttling from container limits is a common
+lookalike; see the containers reading).</li>
+<li><strong>Profiles.</strong> Allocation profiles (Go
+<code>pprof -alloc_space</code>, JFR allocation events, async-profiler)
+show which code allocates most. That’s usually more useful than any GC
+flag.</li>
+</ul>
+<p>Be careful with load tests that measure latency badly. Tools that
+wait for each response before sending the next request hide pauses (the
+“coordinated omission” problem Gil Tene has written about extensively).
+Use a load generator that sends at a fixed rate and records latency from
+the intended send time.</p>
+<h2 id="allocate-less">8. Allocate less</h2>
+<p>The cheapest garbage is the garbage you never create. Common
+wins:</p>
+<ul>
+<li><strong>Reuse buffers.</strong> Pool byte buffers and frequently
+allocated objects (<code>sync.Pool</code> in Go, object pools or
+thread-local buffers elsewhere). Be careful: pools that hold memory
+forever can raise the live heap.</li>
+<li><strong>Pre-size collections.</strong> Allocate slices, maps and
+builders with the right capacity instead of growing them
+repeatedly.</li>
+<li><strong>Avoid needless boxing and conversions.</strong> Interface
+conversions in Go, autoboxing in Java, string concatenation in loops and
+repeated <code>[]byte</code>↔︎<code>string</code> conversions all
+allocate.</li>
+<li><strong>Keep values on the stack.</strong> Go’s escape analysis
+keeps values on the stack when they don’t escape;
+<code>go build -gcflags=-m</code> shows what escapes and why. Returning
+pointers to small structs, capturing variables in closures and storing
+values in interfaces often force heap allocation.</li>
+<li><strong>Stream instead of buffering.</strong> Decode JSON or
+protobuf from a stream, process large responses incrementally, and avoid
+reading entire files or bodies into memory.</li>
+<li><strong>Make large structures pointer-free.</strong> The mark phase
+follows pointers. A map of a million entries whose keys and values
+contain no pointers (fixed-size structs, integers, offsets into one big
+byte slice) is almost free for Go’s GC to scan; the same map with string
+keys and pointer values isn’t. Cache libraries such as BigCache and
+FreeCache use this trick to hold gigabytes in Go with little GC
+cost.</li>
+</ul>
+<h2 id="architectural-fixes">9. Architectural fixes</h2>
+<p>When code-level work isn’t enough:</p>
+<ul>
+<li><strong>Move big state out of the GC’d heap.</strong> Put large
+caches in an external store (Redis, Memcached), in off-heap memory
+(Java’s direct buffers or memory segments, Go’s manual arenas via mmap),
+or in a separate process with a different runtime. The service’s heap
+then holds only per-request data, which a generational or Go-style
+collector handles cheaply.</li>
+<li><strong>Smaller heaps, more instances.</strong> Pause and mark cost
+grow with live heap. Splitting one 32 GB instance into four 8 GB ones
+can reduce tail latency, at the cost of less sharing.</li>
+<li><strong>Hedge requests.</strong> If a fraction of instances are
+mid-GC at any moment, sending a duplicate request after a short delay to
+a different instance cuts tail latency (the “tail at scale” technique
+from the resilience patterns reading). Some load balancers also prefer
+instances with lower recent latency, which naturally routes around GCing
+nodes.</li>
+<li><strong>Choose the collector for the job.</strong> For JVM services
+with strict latency targets, Generational ZGC or Shenandoah; for batch
+jobs, Parallel. For Go, set GOMEMLIMIT to use the memory you’re paying
+for.</li>
+<li><strong>Change language for the hottest path, rarely.</strong>
+Discord’s Read States is a legitimate case: small, hot, dominated by one
+huge in-memory structure. Most services are better served by allocating
+less and tuning the runtime.</li>
+</ul>
+<h2 id="a-practical-checklist">10. A practical checklist</h2>
+<ol type="1">
+<li>Measure GC CPU fraction, pause and assist time, allocation rate and
+live heap for each important service; graph them next to p99
+latency.</li>
+<li>For Go services in containers, set <code>GOMEMLIMIT</code> about 5
+to 10% below the container limit, then consider raising GOGC (or
+<code>GOGC=off</code> if the process runs alone). Check that GOMAXPROCS
+matches the CPU limit.</li>
+<li>For JVM services, set heap size explicitly relative to the
+container, use G1 as a default and Generational ZGC where latency
+matters, and enable GC logging in production.</li>
+<li>Profile allocations and fix the top few sources before touching more
+flags.</li>
+<li>Make large in-memory structures pointer-free, or move them out of
+the heap or out of process.</li>
+<li>Load test with a constant-rate generator that avoids coordinated
+omission, and compare p99 and p999 before and after each change.</li>
+<li>Watch the live heap trend; growth means a leak or an unbounded
+cache, which no GC setting will fix.</li>
+</ol>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>GC trades pauses, CPU and memory. Most tuning means spending memory
+you already pay for to save CPU and latency.</li>
+<li>Workloads differ by allocation rate (frequency of cycles) and live
+heap size and pointer density (cost of each cycle).</li>
+<li>Go’s GC is concurrent and non-moving: GOGC sets the heap target
+relative to the live heap, marking uses about 25% CPU plus assists, an
+idle heap is forcibly collected every two minutes, and GOMEMLIMIT (Go
+1.19) sets an absolute soft limit with a roughly 50% CPU cap to avoid
+death spirals.</li>
+<li>Twitch’s 10 GiB ballast cut GC cycles about 99%, CPU about 30% and
+p99 about 45%; Uber’s dynamic GOGC saved about 70,000 cores; Discord
+removed two-minute GC spikes by rewriting a cache-heavy service in
+Rust.</li>
+<li>On the JVM, G1 is the default; Generational ZGC (JDK 21) targets
+sub-millisecond pauses with lower overhead than the original ZGC, and
+Netflix made it its default.</li>
+<li>Measure before tuning, profile allocations, make big structures
+pointer-free or move them out of the heap, and load test without
+coordinated omission.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>For your busiest service, what fraction of CPU goes to GC, and how
+large is the live heap compared with the container’s memory limit? What
+would setting a memory limit (or raising the heap size) change?</li>
+<li>Do your p99 latency spikes line up with GC cycles, CPU throttling,
+or neither? How would you find out this week?</li>
+<li>Which of your services hold large in-process caches? Could they be
+made pointer-free, moved off-heap or out of process, and what would that
+cost in latency or complexity?</li>
+<li>Twitch’s ballast worked because untouched memory isn’t resident.
+What could go wrong with that trick, and why is an explicit memory limit
+better?</li>
+<li>When, if ever, is rewriting a service in a language without GC the
+right answer? What evidence would you want first?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>The Go team, “A Guide to the Go Garbage Collector” (GOGC formula,
+GOMEMLIMIT, CPU cap, latency sources, headroom advice).
+https://go.dev/doc/gc-guide</li>
+<li>Ross Engers, “Go memory ballast: How I learnt to stop worrying and
+love the heap”, Twitch Blog, April 2019.
+https://blog.twitch.tv/en/2019/04/10/go-memory-ballast-how-i-learnt-to-stop-worrying-and-love-the-heap</li>
+<li>Cristian Velazquez, “How We Saved 70K Cores Across 30
+Mission-Critical Services (Large-Scale, Semi-Automated Go GC Tuning
+<span class="citation" data-cites="Uber">@Uber</span>)”, Uber
+Engineering, December 2021.
+https://www.uber.com/blog/how-we-saved-70k-cores-across-30-mission-critical-services/</li>
+<li>Jesse Howarth, “Why Discord is switching from Go to Rust”, Discord
+Blog, February 2020.
+https://discord.com/blog/why-discord-is-switching-from-go-to-rust</li>
+<li>JEP 439, “Generational ZGC” (JDK 21), with JEP 474 and JEP 490.
+https://openjdk.org/jeps/439</li>
+<li>Netflix Technology Blog, “Bending pause times to your will with
+Generational ZGC”, March 2024 (summary on inside.java).
+https://inside.java/2024/03/06/generational-zgc-netflix</li>
+<li>Instagram Engineering, “Dismissing Python Garbage Collection at
+Instagram”, 2017.</li>
+<li>Richard Jones, Antony Hosking, Eliot Moss, <em>The Garbage
+Collection Handbook</em>, 2nd edition (2023).</li>
+<li>Gil Tene, “How NOT to Measure Latency” (talk, on coordinated
+omission).</li>
+<li>Earlier readings on this site: containers under the hood (CPU
+limits, GOMAXPROCS), resilience patterns (hedged requests),
+observability, caching at scale.</li>
+</ul>
+<p><em>Verification note: the Go GC guide’s formula, CPU cap, headroom
+and latency-source details; the Twitch, Uber and Discord figures and
+mechanisms; JEP 439’s goals, delivery and benchmark; and Netflix’s
+switch and adoption share were checked against the cited pages today.
+The 25% background-marking figure and two-minute forced GC are from the
+Go guide and Discord’s post respectively; G1’s history, Shenandoah, JVM
+container defaults, the .NET, Node and Python details (including
+Instagram’s 2017 change and gc.freeze), the Go
+<code>/sched/pauses</code> metric name, and the BigCache/FreeCache
+technique are from memory and the cited book rather than re-checked
+today. The checklist and architectural advice are my synthesis.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/infrastructure.html">Infrastructure</a><a class="chip" href="/topics/observability.html">Observability</a></div>
+          <div class="daynav"><a href="/reading/backups-disaster-recovery.html"><div class="kicker">← Older · Dec 25</div><div class="t">Backups and disaster recovery: RPO, RTO and restores that actually work</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
