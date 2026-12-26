@@ -312,9 +312,9 @@ collection, and that more than half of its critical streaming video
 services were running on it. Concurrent collection matters for services
 like these because a long pause on one instance doesn’t just slow a
 request: it can push callers past their timeouts, trigger retries and
-show up as errors. The full Netflix post also argues that the old
-assumption that concurrent collectors cost a lot of throughput deserves
-re-testing on modern JDKs.</p>
+show up as errors. The old assumption that concurrent collectors cost a
+lot of throughput is worth re-testing on modern JDKs rather than taking
+on faith.</p>
 <p><strong>JVM in containers.</strong> Modern JVMs read cgroup limits
 (container support has been on by default since JDK 10 and 8u191), but
 defaults are conservative: the default maximum heap is a fraction of the
