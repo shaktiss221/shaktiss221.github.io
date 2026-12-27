@@ -1,0 +1,139 @@
+<svg viewBox="0 0 760 380" role="img" aria-label="Three ways to turn 2D locations into indexable keys. Left: geohash-style Z-order curve over a 4 by 4 grid; nearby points can get very different keys at cell edges, so radius queries check the cell plus its 8 neighbours. Middle: S2-style Hilbert curve over the same grid; consecutive keys are always adjacent cells, giving better locality, and a cell's descendants form one contiguous key range. Right: H3 hexagons; every neighbour is the same distance from the centre, so a k-ring of cells approximates a circle." font-size="13">
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">From coordinates to keys: three ways to grid the world</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Each turns "points near here" into "keys in a few ranges", which ordinary B-trees, sorted sets and key-value stores can index.</text>
+<text x="118" y="72" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">Geohash (Z-order curve)</text>
+<rect x="30" y="82" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="30" y="126" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="30" y="170" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="30" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="74" y="82" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="74" y="126" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="74" y="170" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="74" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="118" y="82" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="118" y="126" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="118" y="170" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="118" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="162" y="82" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="162" y="126" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="162" y="170" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="162" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<text x="61.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">0</text>
+<text x="105.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">1</text>
+<text x="61.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">2</text>
+<text x="105.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">3</text>
+<text x="149.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">4</text>
+<text x="193.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">5</text>
+<text x="149.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">6</text>
+<text x="193.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">7</text>
+<text x="61.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">8</text>
+<text x="105.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">9</text>
+<text x="61.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">10</text>
+<text x="105.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">11</text>
+<text x="149.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">12</text>
+<text x="193.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">13</text>
+<text x="149.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">14</text>
+<text x="193.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">15</text>
+<polyline points="52.0,236.0 96.0,236.0 52.0,192.0 96.0,192.0 140.0,236.0 184.0,236.0 140.0,192.0 184.0,192.0 52.0,148.0 96.0,148.0 52.0,104.0 96.0,104.0 140.0,148.0 184.0,148.0 140.0,104.0 184.0,104.0" fill="none" stroke="var(--cds-chart-categorical-3)" stroke-width="2"></polyline>
+<circle cx="52.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="96.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="52.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="96.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="140.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="184.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="140.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="184.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="52.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="96.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="52.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="96.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="140.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="184.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="140.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="184.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<text x="118" y="280" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">cells 3 and 9 share an edge, keys far apart</text>
+<text x="118" y="296" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">query = cell + 8 neighbours</text>
+<circle cx="118" cy="170" r="22" fill="none" stroke="var(--cds-chart-categorical-3)" stroke-width="1.6" stroke-dasharray="4 3"></circle>
+<text x="378" y="72" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">S2 (Hilbert curve)</text>
+<rect x="290" y="82" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="290" y="126" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="290" y="170" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="290" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="334" y="82" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="334" y="126" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="334" y="170" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="334" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="378" y="82" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="378" y="126" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="378" y="170" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="378" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="422" y="82" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="422" y="126" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="422" y="170" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="422" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<text x="321.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">0</text>
+<text x="365.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">1</text>
+<text x="365.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">2</text>
+<text x="321.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">3</text>
+<text x="321.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">4</text>
+<text x="321.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">5</text>
+<text x="365.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">6</text>
+<text x="365.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">7</text>
+<text x="409.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">8</text>
+<text x="409.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">9</text>
+<text x="453.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">10</text>
+<text x="453.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">11</text>
+<text x="453.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">12</text>
+<text x="409.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">13</text>
+<text x="409.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">14</text>
+<text x="453.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">15</text>
+<polyline points="312.0,236.0 356.0,236.0 356.0,192.0 312.0,192.0 312.0,148.0 312.0,104.0 356.0,104.0 356.0,148.0 400.0,148.0 400.0,104.0 444.0,104.0 444.0,148.0 444.0,192.0 400.0,192.0 400.0,236.0 444.0,236.0" fill="none" stroke="var(--cds-chart-categorical-2)" stroke-width="2"></polyline>
+<circle cx="312.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="356.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="356.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="312.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="312.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="312.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="356.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="356.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="400.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="400.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="444.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="444.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="444.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="400.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="400.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="444.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<text x="378" y="280" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">consecutive keys are always neighbours</text>
+<text x="378" y="296" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">a parent = one contiguous key range</text>
+<text x="640" y="72" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">H3 (hexagons)</text>
+<polygon points="585.4,182.5 567.3,193.0 549.1,182.5 549.1,161.5 567.3,151.0 585.4,161.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="603.6,214.0 585.4,224.5 567.3,214.0 567.3,193.0 585.4,182.5 603.6,193.0" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="621.8,245.5 603.6,256.0 585.4,245.5 585.4,224.5 603.6,214.0 621.8,224.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="603.6,151.0 585.4,161.5 567.3,151.0 567.3,130.0 585.4,119.5 603.6,130.0" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="621.8,182.5 603.6,193.0 585.4,182.5 585.4,161.5 603.6,151.0 621.8,161.5" fill="var(--cds-chart-categorical-4)" fill-opacity="0.2" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="640.0,214.0 621.8,224.5 603.6,214.0 603.6,193.0 621.8,182.5 640.0,193.0" fill="var(--cds-chart-categorical-4)" fill-opacity="0.2" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="658.2,245.5 640.0,256.0 621.8,245.5 621.8,224.5 640.0,214.0 658.2,224.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="621.8,119.5 603.6,130.0 585.4,119.5 585.4,98.5 603.6,88.0 621.8,98.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="640.0,151.0 621.8,161.5 603.6,151.0 603.6,130.0 621.8,119.5 640.0,130.0" fill="var(--cds-chart-categorical-4)" fill-opacity="0.2" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="658.2,182.5 640.0,193.0 621.8,182.5 621.8,161.5 640.0,151.0 658.2,161.5" fill="var(--cds-chart-categorical-3)" fill-opacity="0.35" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="676.4,214.0 658.2,224.5 640.0,214.0 640.0,193.0 658.2,182.5 676.4,193.0" fill="var(--cds-chart-categorical-4)" fill-opacity="0.2" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="694.6,245.5 676.4,256.0 658.2,245.5 658.2,224.5 676.4,214.0 694.6,224.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="658.2,119.5 640.0,130.0 621.8,119.5 621.8,98.5 640.0,88.0 658.2,98.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="676.4,151.0 658.2,161.5 640.0,151.0 640.0,130.0 658.2,119.5 676.4,130.0" fill="var(--cds-chart-categorical-4)" fill-opacity="0.2" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="694.6,182.5 676.4,193.0 658.2,182.5 658.2,161.5 676.4,151.0 694.6,161.5" fill="var(--cds-chart-categorical-4)" fill-opacity="0.2" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="712.7,214.0 694.6,224.5 676.4,214.0 676.4,193.0 694.6,182.5 712.7,193.0" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="694.6,119.5 676.4,130.0 658.2,119.5 658.2,98.5 676.4,88.0 694.6,98.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="712.7,151.0 694.6,161.5 676.4,151.0 676.4,130.0 694.6,119.5 712.7,130.0" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="730.9,182.5 712.7,193.0 694.6,182.5 694.6,161.5 712.7,151.0 730.9,161.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<line x1="640" y1="172" x2="676.4" y2="172.0" stroke="var(--cds-chart-categorical-1)" stroke-width="1.3"></line>
+<line x1="640" y1="172" x2="658.2" y2="203.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.3"></line>
+<line x1="640" y1="172" x2="621.8" y2="203.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.3"></line>
+<line x1="640" y1="172" x2="603.6" y2="172.0" stroke="var(--cds-chart-categorical-1)" stroke-width="1.3"></line>
+<line x1="640" y1="172" x2="621.8" y2="140.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.3"></line>
+<line x1="640" y1="172" x2="658.2" y2="140.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.3"></line>
+<text x="640" y="276" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">all 6 neighbours equidistant</text>
+<text x="640" y="292" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">k-ring(1) = centre + 6 ≈ a circle</text>
+<text x="24" y="338" font-size="10.5" fill="var(--cds-text-secondary)">Geohash: base32 strings, prefix = containing box (Redis GEO, Elasticsearch). S2: 6 cube faces, levels 0 to 30, 64-bit IDs (Google, MongoDB 2dsphere, CockroachDB).</text>
+<text x="24" y="356" font-size="10.5" fill="var(--cds-text-secondary)">H3: icosahedron faces, 16 resolutions each 1/7 the area, 12 pentagons, 64-bit IDs (Uber pricing and analytics). R-trees (PostGIS GiST) index shapes directly instead.</text>
+</svg>

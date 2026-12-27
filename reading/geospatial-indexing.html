@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Geospatial indexing: geohash, S2, H3 and R-trees · The Daily Commit</title>
+  <meta name="description" content="How databases and services answer &quot;what&#x27;s near here?&quot; fast. Covers why latitude and longitude don&#x27;t fit ordinary indexes, distances on a sphere, space-filling curves (Z-order and Hilbert), geohash and how Redis GEO stores 52-bit geohashes in a sorted set, Google&#x27;s S2 (cube faces, 31 levels, cell ID ranges, region coverings), Uber&#x27;s H3 (hexagons, aperture 7, pentagons, k-rings), R-trees and PostGIS (GiST, ST_DWithin, index-assisted KNN), quadtrees for moving objects, designing a nearby-drivers service, hot spots and sharding by cell, and how to choose.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Geospatial indexing: geohash, S2, H3 and R-trees</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>16 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#why-location-is-awkward">Why location is awkward</a><a href="#space-filling-curves-from-2d-to-1d">Space-filling curves:
+from 2D to 1D</a><a href="#geohash">Geohash</a><a href="#googles-s2">Google’s S2</a><a href="#ubers-h3">Uber’s H3</a><a href="#r-trees-and-postgis">R-trees and PostGIS</a><a href="#quadtrees-and-moving-objects">Quadtrees and moving
+objects</a><a href="#designing-nearby-drivers">Designing “nearby drivers”</a><a href="#choosing-an-approach">Choosing an approach</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 16 min left</div>
+      </nav>
+      <article class="article" data-slug="geospatial-indexing" data-minutes="16">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/databases.html">Databases</a> · December 27, 2026 · 16 min</div>
+        <h1>Geospatial indexing: geohash, S2, H3 and R-trees</h1>
+        <p class="dek">How databases and services answer &quot;what&#x27;s near here?&quot; fast. Covers why latitude and longitude don&#x27;t fit ordinary indexes, distances on a sphere, space-filling curves (Z-order and Hilbert), geohash and how Redis GEO stores 52-bit geohashes in a sorted set, Google&#x27;s S2 (cube faces, 31 levels, cell ID ranges, region coverings), Uber&#x27;s H3 (hexagons, aperture 7, pentagons, k-rings), R-trees and PostGIS (GiST, ST_DWithin, index-assisted KNN), quadtrees for moving objects, designing a nearby-drivers service, hot spots and sharding by cell, and how to choose.</p>
+<p>“Show restaurants within 2 km,” “find the nearest five drivers,”
+“which delivery zone is this address in?” Location queries are
+everywhere, and they don’t fit the tools most backends are built on. A
+B-tree indexes one dimension: it can find all rows with <code>lat</code>
+between two values, or all rows with <code>lng</code> between two
+values, but not points inside a circle without scanning a wide strip of
+the planet. The solutions all do one of two things. Either they
+<strong>map two dimensions onto one</strong> with a space-filling curve,
+so that nearby points usually get nearby keys and an ordinary index
+works (geohash, Google’s S2, Uber’s H3), or they build a <strong>tree of
+bounding boxes</strong> that indexes shapes directly (R-trees, as in
+PostGIS). This reading explains both families, shows how Redis,
+PostgreSQL, MongoDB and Uber use them, and walks through designing a
+“nearby drivers” service.</p>
+<h2 id="why-location-is-awkward">1. Why location is awkward</h2>
+<p>Three things make geospatial data different from ordinary
+columns.</p>
+<p><strong>Two dimensions, one index.</strong> A composite index on
+<code>(lat, lng)</code> helps only with the first column’s range. A
+query for a 2 km circle at 52°N becomes “latitude between 51.98 and
+52.02” (a band around the whole planet) and then a filter on longitude.
+In a dense city, that band contains a huge number of points that are
+nowhere near you.</p>
+<p><strong>The Earth is round.</strong> Degrees of longitude shrink
+towards the poles: one degree is about 111 km at the equator and about 0
+at the poles. A “box” of ±0.02 degrees is a different shape in Oslo than
+in Singapore. Distances need spherical formulas such as the haversine
+formula (accurate to about 0.5% on a sphere, since the Earth is slightly
+flattened) or ellipsoidal ones such as Vincenty or Karney’s algorithms
+when precision matters. And the 180th meridian and the poles break naive
+“min/max longitude” logic.</p>
+<p><strong>Shapes, not just points.</strong> Delivery zones, city
+boundaries, flood plains and routes are polygons and lines. “Which zone
+contains this point?” and “which roads intersect this area?” are as
+common as “what’s near me?”</p>
+<p>The common strategy is the same in every system: <strong>use a cheap,
+approximate index to find candidates, then run an exact geometric test
+on the candidates.</strong> The index answers “which cells or boxes
+could contain matches”; the exact test (haversine distance,
+point-in-polygon) removes false positives. Everything below is a
+different way to make the first step cheap and the false positive rate
+low.</p>
+<h2 id="space-filling-curves-from-2d-to-1d">2. Space-filling curves:
+from 2D to 1D</h2>
+<p>A <strong>space-filling curve</strong> visits every cell of a grid
+exactly once, giving each cell a position number. If you store each
+point under the number of the cell it falls in, a 1D index on that
+number becomes a crude 2D index: a region of space corresponds to a few
+ranges of numbers.</p>
+<figure class="diagram"><svg viewBox="0 0 760 380" role="img" aria-label="Three ways to turn 2D locations into indexable keys. Left: geohash-style Z-order curve over a 4 by 4 grid; nearby points can get very different keys at cell edges, so radius queries check the cell plus its 8 neighbours. Middle: S2-style Hilbert curve over the same grid; consecutive keys are always adjacent cells, giving better locality, and a cell's descendants form one contiguous key range. Right: H3 hexagons; every neighbour is the same distance from the centre, so a k-ring of cells approximates a circle." font-size="13">
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">From coordinates to keys: three ways to grid the world</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Each turns "points near here" into "keys in a few ranges", which ordinary B-trees, sorted sets and key-value stores can index.</text>
+<text x="118" y="72" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">Geohash (Z-order curve)</text>
+<rect x="30" y="82" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="30" y="126" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="30" y="170" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="30" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="74" y="82" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="74" y="126" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="74" y="170" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="74" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="118" y="82" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="118" y="126" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="118" y="170" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="118" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="162" y="82" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="162" y="126" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="162" y="170" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="162" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<text x="61.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">0</text>
+<text x="105.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">1</text>
+<text x="61.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">2</text>
+<text x="105.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">3</text>
+<text x="149.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">4</text>
+<text x="193.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">5</text>
+<text x="149.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">6</text>
+<text x="193.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">7</text>
+<text x="61.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">8</text>
+<text x="105.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">9</text>
+<text x="61.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">10</text>
+<text x="105.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">11</text>
+<text x="149.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">12</text>
+<text x="193.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">13</text>
+<text x="149.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">14</text>
+<text x="193.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">15</text>
+<polyline points="52.0,236.0 96.0,236.0 52.0,192.0 96.0,192.0 140.0,236.0 184.0,236.0 140.0,192.0 184.0,192.0 52.0,148.0 96.0,148.0 52.0,104.0 96.0,104.0 140.0,148.0 184.0,148.0 140.0,104.0 184.0,104.0" fill="none" stroke="var(--cds-chart-categorical-3)" stroke-width="2"></polyline>
+<circle cx="52.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="96.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="52.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="96.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="140.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="184.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="140.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="184.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="52.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="96.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="52.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="96.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="140.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="184.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="140.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<circle cx="184.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-3)"></circle>
+<text x="118" y="280" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">cells 3 and 9 share an edge, keys far apart</text>
+<text x="118" y="296" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">query = cell + 8 neighbours</text>
+<circle cx="118" cy="170" r="22" fill="none" stroke="var(--cds-chart-categorical-3)" stroke-width="1.6" stroke-dasharray="4 3"></circle>
+<text x="378" y="72" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">S2 (Hilbert curve)</text>
+<rect x="290" y="82" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="290" y="126" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="290" y="170" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="290" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="334" y="82" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="334" y="126" width="44" height="44" fill="var(--cds-chart-categorical-4)" fill-opacity="0.22" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="334" y="170" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="334" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="378" y="82" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="378" y="126" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="378" y="170" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="378" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="422" y="82" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="422" y="126" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="422" y="170" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<rect x="422" y="214" width="44" height="44" fill="none" fill-opacity="0" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></rect>
+<text x="321.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">0</text>
+<text x="365.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">1</text>
+<text x="365.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">2</text>
+<text x="321.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">3</text>
+<text x="321.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">4</text>
+<text x="321.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">5</text>
+<text x="365.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">6</text>
+<text x="365.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">7</text>
+<text x="409.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">8</text>
+<text x="409.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">9</text>
+<text x="453.0" y="97.0" font-size="9" fill="var(--cds-text-secondary)">10</text>
+<text x="453.0" y="141.0" font-size="9" fill="var(--cds-text-secondary)">11</text>
+<text x="453.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">12</text>
+<text x="409.0" y="185.0" font-size="9" fill="var(--cds-text-secondary)">13</text>
+<text x="409.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">14</text>
+<text x="453.0" y="229.0" font-size="9" fill="var(--cds-text-secondary)">15</text>
+<polyline points="312.0,236.0 356.0,236.0 356.0,192.0 312.0,192.0 312.0,148.0 312.0,104.0 356.0,104.0 356.0,148.0 400.0,148.0 400.0,104.0 444.0,104.0 444.0,148.0 444.0,192.0 400.0,192.0 400.0,236.0 444.0,236.0" fill="none" stroke="var(--cds-chart-categorical-2)" stroke-width="2"></polyline>
+<circle cx="312.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="356.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="356.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="312.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="312.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="312.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="356.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="356.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="400.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="400.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="444.0" cy="104.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="444.0" cy="148.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="444.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="400.0" cy="192.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="400.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<circle cx="444.0" cy="236.0" r="2.5" fill="var(--cds-chart-categorical-2)"></circle>
+<text x="378" y="280" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">consecutive keys are always neighbours</text>
+<text x="378" y="296" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">a parent = one contiguous key range</text>
+<text x="640" y="72" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">H3 (hexagons)</text>
+<polygon points="585.4,182.5 567.3,193.0 549.1,182.5 549.1,161.5 567.3,151.0 585.4,161.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="603.6,214.0 585.4,224.5 567.3,214.0 567.3,193.0 585.4,182.5 603.6,193.0" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="621.8,245.5 603.6,256.0 585.4,245.5 585.4,224.5 603.6,214.0 621.8,224.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="603.6,151.0 585.4,161.5 567.3,151.0 567.3,130.0 585.4,119.5 603.6,130.0" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="621.8,182.5 603.6,193.0 585.4,182.5 585.4,161.5 603.6,151.0 621.8,161.5" fill="var(--cds-chart-categorical-4)" fill-opacity="0.2" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="640.0,214.0 621.8,224.5 603.6,214.0 603.6,193.0 621.8,182.5 640.0,193.0" fill="var(--cds-chart-categorical-4)" fill-opacity="0.2" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="658.2,245.5 640.0,256.0 621.8,245.5 621.8,224.5 640.0,214.0 658.2,224.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="621.8,119.5 603.6,130.0 585.4,119.5 585.4,98.5 603.6,88.0 621.8,98.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="640.0,151.0 621.8,161.5 603.6,151.0 603.6,130.0 621.8,119.5 640.0,130.0" fill="var(--cds-chart-categorical-4)" fill-opacity="0.2" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="658.2,182.5 640.0,193.0 621.8,182.5 621.8,161.5 640.0,151.0 658.2,161.5" fill="var(--cds-chart-categorical-3)" fill-opacity="0.35" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="676.4,214.0 658.2,224.5 640.0,214.0 640.0,193.0 658.2,182.5 676.4,193.0" fill="var(--cds-chart-categorical-4)" fill-opacity="0.2" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="694.6,245.5 676.4,256.0 658.2,245.5 658.2,224.5 676.4,214.0 694.6,224.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="658.2,119.5 640.0,130.0 621.8,119.5 621.8,98.5 640.0,88.0 658.2,98.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="676.4,151.0 658.2,161.5 640.0,151.0 640.0,130.0 658.2,119.5 676.4,130.0" fill="var(--cds-chart-categorical-4)" fill-opacity="0.2" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="694.6,182.5 676.4,193.0 658.2,182.5 658.2,161.5 676.4,151.0 694.6,161.5" fill="var(--cds-chart-categorical-4)" fill-opacity="0.2" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="712.7,214.0 694.6,224.5 676.4,214.0 676.4,193.0 694.6,182.5 712.7,193.0" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="694.6,119.5 676.4,130.0 658.2,119.5 658.2,98.5 676.4,88.0 694.6,98.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="712.7,151.0 694.6,161.5 676.4,151.0 676.4,130.0 694.6,119.5 712.7,130.0" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<polygon points="730.9,182.5 712.7,193.0 694.6,182.5 694.6,161.5 712.7,151.0 730.9,161.5" fill="none" stroke="var(--cds-chart-axis)" stroke-opacity="0.6" stroke-width="1"></polygon>
+<line x1="640" y1="172" x2="676.4" y2="172.0" stroke="var(--cds-chart-categorical-1)" stroke-width="1.3"></line>
+<line x1="640" y1="172" x2="658.2" y2="203.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.3"></line>
+<line x1="640" y1="172" x2="621.8" y2="203.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.3"></line>
+<line x1="640" y1="172" x2="603.6" y2="172.0" stroke="var(--cds-chart-categorical-1)" stroke-width="1.3"></line>
+<line x1="640" y1="172" x2="621.8" y2="140.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.3"></line>
+<line x1="640" y1="172" x2="658.2" y2="140.5" stroke="var(--cds-chart-categorical-1)" stroke-width="1.3"></line>
+<text x="640" y="276" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">all 6 neighbours equidistant</text>
+<text x="640" y="292" text-anchor="middle" font-size="10.5" fill="var(--cds-text-secondary)">k-ring(1) = centre + 6 ≈ a circle</text>
+<text x="24" y="338" font-size="10.5" fill="var(--cds-text-secondary)">Geohash: base32 strings, prefix = containing box (Redis GEO, Elasticsearch). S2: 6 cube faces, levels 0 to 30, 64-bit IDs (Google, MongoDB 2dsphere, CockroachDB).</text>
+<text x="24" y="356" font-size="10.5" fill="var(--cds-text-secondary)">H3: icosahedron faces, 16 resolutions each 1/7 the area, 12 pentagons, 64-bit IDs (Uber pricing and analytics). R-trees (PostGIS GiST) index shapes directly instead.</text>
+</svg></figure>
+<p>The two curves that matter:</p>
+<ul>
+<li><strong>Z-order (Morton order).</strong> Interleave the bits of the
+x and y coordinates: x₁y₁x₀y₀… The curve zigzags in a “Z” pattern at
+every scale. It’s trivial to compute and has a nice property: a key’s
+prefix identifies a containing square. Its weakness is the jumps: cells
+that share an edge can be far apart on the curve (in the diagram, cells
+3 and 9). A query near such a boundary must look at several separate
+ranges.</li>
+<li><strong>Hilbert curve.</strong> A more intricate recursive path in
+which <strong>consecutive positions are always adjacent cells</strong>.
+It has better locality than Z-order: a compact region maps to fewer,
+longer ranges. The price is slightly more complex computation.</li>
+</ul>
+<p>Both are hierarchical: each cell splits into four children whose keys
+extend the parent’s key, so a parent cell’s descendants occupy one
+contiguous key range. That’s what lets a B-tree or sorted set answer
+“everything inside this cell” with a single range scan.</p>
+<h2 id="geohash">3. Geohash</h2>
+<p><strong>Geohash</strong> (Gustavo Niemeyer, 2008) is Z-order on
+latitude and longitude, written in base32. Each character adds 5 bits,
+alternating between longitude and latitude, so each extra character
+makes the cell about 32 times smaller. A 5-character geohash is a cell a
+few kilometres across; 9 characters is a few metres. Two properties made
+it popular:</p>
+<ul>
+<li><strong>Prefix = containment.</strong> <code>u4pruyd</code> is
+inside <code>u4pru</code>, so <code>WHERE geohash LIKE 'u4pru%'</code>
+finds everything in that cell with an ordinary string index.</li>
+<li><strong>Easy to store anywhere.</strong> It’s just a string or
+integer, so any key-value store, search engine or SQL database can index
+it.</li>
+</ul>
+<p>The weaknesses come from Z-order and from using raw latitude and
+longitude:</p>
+<ul>
+<li><strong>Edge effects.</strong> Two points a metre apart on opposite
+sides of a cell boundary can have completely different prefixes. Every
+radius query must therefore search the cell containing the centre
+<strong>plus its eight neighbours</strong> (or more, if the radius is
+larger than a cell), then filter by exact distance.</li>
+<li><strong>Distortion.</strong> Cells are rectangles in degrees, so
+they get narrower towards the poles and are never square in metres.</li>
+</ul>
+<p><strong>Redis GEO</strong> is a clean example of geohash done well.
+The documentation for <code>GEOADD</code> explains that a geo index “is
+just a sorted set”: latitude and longitude bits are interleaved into a
+<strong>52-bit integer</strong>, which fits exactly in the
+double-precision score of a sorted set without losing precision. A
+radius or box query works by “checking the 1+8 areas needed to cover the
+whole shape and discarding elements outside it”: for each area, Redis
+drops low-order bits to get a score range and does a range scan.
+Distances use the haversine formula on a sphere, and the docs warn the
+error can be up to 0.5% in the worst case. Latitudes are limited to
+about ±85.05° (the Web Mercator limit), so areas very near the poles
+aren’t indexable, and coordinates are given longitude first. Adding a
+point is O(log N), and since it’s a sorted set, you remove points with
+<code>ZREM</code>.</p>
+<p>Elasticsearch and OpenSearch also support geohash-based aggregations
+(along with their own BKD-tree point indexes), and many hand-rolled
+systems in DynamoDB or Cassandra use a geohash prefix as a partition
+key.</p>
+<h2 id="googles-s2">4. Google’s S2</h2>
+<p>Google’s <strong>S2</strong> library takes the space-filling-curve
+idea and fixes the distortion problem. Instead of gridding latitude and
+longitude, it:</p>
+<ol type="1">
+<li>Projects the sphere onto the <strong>six faces of a cube</strong>,
+with a transform that keeps cells closer to equal area than a naive
+projection.</li>
+<li>Recursively splits each face into four children, from <strong>level
+0</strong> (a whole face) to <strong>level 30</strong>, where leaf cells
+are about <strong>1 cm</strong> across.</li>
+<li>Orders cells along a <strong>Hilbert curve</strong> on each face,
+joined into one continuous loop around the cube.</li>
+<li>Encodes each cell as a <strong>64-bit ID</strong>: 3 bits for the
+face, 2 bits per level for the child choice, and a trailing marker bit
+whose position gives the level.</li>
+</ol>
+<p>The S2 documentation highlights the key property: a cell’s
+descendants form a <strong>contiguous range of IDs</strong>
+(<code>range_min</code> to <code>range_max</code>), so containment is a
+range check and “all points in this cell” is a range scan. Because it’s
+a Hilbert curve, nearby cell IDs usually correspond to nearby cells,
+though not always the reverse.</p>
+<p>The other half of S2 is the <strong>region coverer</strong>. To query
+a circle or polygon, you ask S2 for a small set of cells, possibly at
+different levels, that covers the region:</p>
+<ul>
+<li><code>GetCovering</code> returns cells covering the whole region (a
+superset: no false negatives, some false positives).</li>
+<li><code>GetInteriorCovering</code> returns cells entirely inside it (a
+subset: useful to skip exact tests for points well inside).</li>
+<li><code>max_cells</code> (default 8) trades accuracy for the number of
+ranges to scan; <code>min_level</code> and <code>max_level</code> bound
+the cell sizes. Long, thin shapes need more cells.</li>
+</ul>
+<p>A query then becomes: compute the covering (say, 8 to 20 cells), turn
+each into an ID range, scan those ranges in any sorted index, and filter
+candidates exactly. Because cells vary in size, a covering hugs the
+shape much better than a fixed 3×3 grid of geohash cells.</p>
+<p>S2 underpins geospatial features in many systems: Google’s own
+products, MongoDB’s <code>2dsphere</code> index, CockroachDB’s spatial
+indexes, Foursquare and others. Its downsides are complexity (cube
+projection, variable-level coverings) and that cells are squares, so
+neighbours at edges and corners are at different distances.</p>
+<h2 id="ubers-h3">5. Uber’s H3</h2>
+<p>Uber’s <strong>H3</strong>, open-sourced in 2018, solves a different
+problem. Uber needed to <strong>aggregate</strong> events (ride
+requests, trips, orders) into areas for surge pricing, dispatch and
+analysis, and to reason about neighbouring areas. Isaac Brodsky’s
+announcement explains the choice of hexagons: a hexagon has “only one
+distance between a hexagon centerpoint and its neighbors’,” while
+squares have two (edge and corner neighbours) and triangles three. When
+people and cars move continuously across a city, hexagons minimise the
+distortion of bucketing them, and smoothing or diffusing values to
+neighbours needs only one set of weights.</p>
+<p>How H3 is built:</p>
+<ul>
+<li>The grid is laid on the faces of an <strong>icosahedron</strong> (a
+20-sided solid) using gnomonic projections, giving <strong>122 base
+cells</strong>.</li>
+<li>There are <strong>16 resolutions</strong> (0 to 15). Each finer
+resolution has cells with about <strong>one seventh</strong> the area of
+the parent (“aperture 7”), so seven children roughly cover a parent,
+though not exactly: unlike S2, H3’s hierarchy isn’t perfectly nested,
+because hexagons can’t be split into smaller hexagons.</li>
+<li>An icosahedron can’t be tiled with hexagons alone, so there are
+<strong>12 pentagons</strong> at every resolution, one at each vertex.
+Uber oriented the icosahedron so the vertices fall in the ocean, which
+“helps avoid pentagons surfacing” in practice.</li>
+<li>Each cell is a <strong>64-bit integer</strong>.</li>
+</ul>
+<p>The operations that make H3 useful:</p>
+<ul>
+<li><strong>Point to cell</strong> at a chosen resolution, and back to a
+centre or boundary.</li>
+<li><strong>k-ring</strong> (now called <code>gridDisk</code>): all
+cells within grid distance k, a good approximation of a circle. Ring 1
+is the centre plus its six neighbours.</li>
+<li><strong>Compact/uncompact:</strong> represent a region with a mix of
+resolutions. Uber’s post gives an example of 10,633 resolution-6
+hexagons compacting to 901 cells.</li>
+<li><strong>Directed edges</strong> between neighbouring cells, useful
+for modelling movement.</li>
+</ul>
+<p>H3 shines for <strong>aggregation and analytics</strong>: group
+events by cell at resolution 7 or 8, compute supply and demand per cell,
+smooth with k-rings, join datasets on cell IDs. It’s widely used in data
+warehouses (BigQuery, Snowflake, Databricks and others have H3
+functions) and in pricing and logistics. For exact “within 2 km”
+queries, it works as a candidate filter like the others.</p>
+<h2 id="r-trees-and-postgis">6. R-trees and PostGIS</h2>
+<p>The other family doesn’t map to 1D at all. An <strong>R-tree</strong>
+(Guttman, 1984) is a balanced tree where each node stores the
+<strong>minimum bounding rectangle</strong> of everything beneath it. To
+find shapes intersecting a query box, you descend only into children
+whose rectangles intersect it. Points, lines and polygons are all
+indexed by their bounding boxes, and the exact geometry test happens on
+the candidates.</p>
+<p>R-trees handle what curves handle badly: polygons of very different
+sizes, and queries like “which zones contain this point?” or “which
+parcels intersect this road?”. Their weaknesses are that bounding boxes
+can overlap (so a search may descend several branches), and that heavy
+update workloads degrade the tree’s quality over time.</p>
+<p><strong>PostGIS</strong> implements R-tree-style indexing through
+PostgreSQL’s <strong>GiST</strong> framework
+(<code>CREATE INDEX ... USING GIST (geom)</code>). A few practical
+points:</p>
+<ul>
+<li><strong>Geometry versus geography.</strong> <code>geometry</code>
+works in a planar coordinate system (fast, but distances are in that
+system’s units); <code>geography</code> works on the spheroid with
+distances in metres. <code>ST_DWithin</code> on geography measures on
+the spheroid by default, or on a sphere if you pass
+<code>use_spheroid = false</code>, which is faster.</li>
+<li><strong>Use index-aware functions.</strong>
+<code>ST_DWithin(a, b, distance)</code> includes a bounding-box
+comparison, so the planner can use a spatial index. Writing
+<code>ST_Distance(a, b) &lt; 2000</code> in a <code>WHERE</code> clause
+computes the distance for every row instead.</li>
+<li><strong>Nearest neighbour with <code>&lt;-&gt;</code>.</strong>
+<code>ORDER BY geom &lt;-&gt; point LIMIT 10</code> lets PostgreSQL walk
+the GiST index best-first, reading only the nearest rows. Crunchy Data’s
+Martin Davis showed an example dropping from about 14 seconds (full scan
+and sort) to about 8 ms with the same result. For “nearest N for each
+row of another table,” a <code>JOIN LATERAL</code> with the same
+<code>ORDER BY ... LIMIT</code> runs the index search per row.</li>
+<li><strong>SP-GiST and BRIN</strong> are alternatives: SP-GiST supports
+quadtree and k-d tree partitioning (good for points), and BRIN is tiny
+and good for huge, spatially clustered, append-only tables.</li>
+</ul>
+<p>Search engines use related structures: Lucene (Elasticsearch,
+OpenSearch, Solr) indexes points with <strong>BKD trees</strong>, a
+block-based k-d tree variant, and shapes with a triangle-based
+tessellation.</p>
+<h2 id="quadtrees-and-moving-objects">7. Quadtrees and moving
+objects</h2>
+<p>A <strong>quadtree</strong> recursively splits space into four
+quadrants, but only where needed: a cell splits when it holds too many
+points. Dense downtown areas get small cells; empty countryside stays as
+big cells. That adaptivity makes quadtrees a good in-memory structure
+for <strong>moving objects</strong> such as drivers, couriers and
+scooters, where data changes constantly and lives in RAM.</p>
+<p>The classic design for a nearby-drivers service keeps driver
+positions in memory, indexed by cell (quadtree, geohash, S2 or H3 cell),
+and updates them every few seconds as drivers report locations. Each
+update removes the driver from the old cell if it moved and inserts it
+into the new one. Queries look up the cells covering the search area and
+filter by exact distance. Fixed grids (geohash, S2 or H3 at one
+resolution) are simpler to shard and update than adaptive trees;
+quadtrees use memory more evenly. Many real systems combine them: a
+fixed grid for sharding and a finer structure within each shard.</p>
+<h2 id="designing-nearby-drivers">8. Designing “nearby drivers”</h2>
+<p>Putting the pieces together for a ride-hailing or delivery
+service:</p>
+<p><strong>Ingest.</strong> Each driver app sends a location every few
+seconds (say 4). With 1 million online drivers that’s 250,000 updates
+per second. The updates go to a stateless ingest tier, then to the
+location service. Locations are ephemeral, so the hot store is in memory
+(Redis GEO, or a custom in-memory index); a stream (Kafka) carries
+updates to analytics and history storage.</p>
+<p><strong>Index.</strong> Choose a cell scheme and resolution so that a
+typical query covers a handful of cells. With H3, resolution 8 cells are
+under a square kilometre on average, and a k-ring of 1 or 2 covers a
+reasonable pickup radius. With S2, level 12 or 13 cells are a similar
+size; with geohash, about 6 characters.</p>
+<p><strong>Shard by cell.</strong> Partition the in-memory index by a
+coarse cell (for example, H3 resolution 4 or 5, or a city-level region),
+so a query touches one or a few shards. This keeps related data together
+and makes each shard’s index small.</p>
+<p><strong>Query.</strong> For “drivers within 2 km of this rider”:
+compute covering cells (k-ring or S2 covering), fetch candidates from
+each, compute exact distances, filter, and rank, often by
+<strong>estimated time of arrival</strong> along roads rather than
+straight-line distance, since a driver across a river is far away in
+practice. The geospatial index produces candidates; a routing engine
+makes the final choice.</p>
+<p><strong>Handle hot spots.</strong> A stadium after a concert or an
+airport at rush hour concentrates riders and drivers in a few cells.
+Fixed sharding by coarse cell can overload one shard. Mitigations
+include finer sharding in known hot areas, replicas for reads, and
+splitting a hot cell across several shards (one reason adaptive
+structures and variable-level S2 coverings appeal).</p>
+<p><strong>Staleness and consistency.</strong> A location is a few
+seconds old by the time it’s queried, and a driver may have accepted
+another trip. Treat the index as a candidate generator and confirm
+availability with a strongly consistent dispatch step (a compare-and-set
+on the driver’s state) before assigning.</p>
+<p><strong>Privacy.</strong> Location data is sensitive personal data.
+Keep precise positions only as long as needed, coarsen them for
+analytics (H3 at a lower resolution is a convenient way to do that), and
+control access tightly.</p>
+<h2 id="choosing-an-approach">9. Choosing an approach</h2>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Need</th>
+<th>Good fit</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Points, radius and nearest-neighbour queries, simple ops</td>
+<td>Redis GEO (geohash in a sorted set), or a geohash or S2 column in
+your existing database</td>
+</tr>
+<tr class="even">
+<td>Rich shapes, polygons, joins with business data</td>
+<td>PostGIS with GiST indexes; MongoDB <code>2dsphere</code>;
+CockroachDB spatial</td>
+</tr>
+<tr class="odd">
+<td>Aggregation, analytics, pricing zones, smoothing between
+neighbours</td>
+<td>H3 cells as join keys and grouping keys</td>
+</tr>
+<tr class="even">
+<td>Accurate coverings at global scale, mixed cell sizes</td>
+<td>S2 cells and region coverings</td>
+</tr>
+<tr class="odd">
+<td>Rapidly moving objects in memory</td>
+<td>Fixed grid (geohash, S2 or H3) sharded by coarse cell, optionally
+quadtrees inside shards</td>
+</tr>
+<tr class="even">
+<td>Full-text plus geo filtering</td>
+<td>Elasticsearch or OpenSearch (BKD trees, geo_shape)</td>
+</tr>
+</tbody>
+</table>
+<p>A few rules hold whatever you choose:</p>
+<ul>
+<li><strong>Always filter candidates exactly.</strong> Cells and
+bounding boxes are approximations.</li>
+<li><strong>Pick resolution from query size.</strong> Too-small cells
+mean many ranges per query; too-large cells mean many false positives.
+Aim for a query to touch roughly 4 to 20 cells.</li>
+<li><strong>Be explicit about coordinate order and systems.</strong>
+Redis and GeoJSON use longitude first; many APIs use latitude first.
+Swapped coordinates put your users in the ocean (or Antarctica).</li>
+<li><strong>Watch the edges of the map.</strong> Test near the 180th
+meridian, near the poles if relevant, and across cell boundaries.</li>
+<li><strong>Don’t confuse straight-line distance with travel
+distance.</strong> For anything involving vehicles or people, the final
+ranking should come from a routing engine.</li>
+</ul>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>B-trees index one dimension. Geospatial systems either map 2D to 1D
+with space-filling curves (geohash, S2, H3) or index bounding boxes
+directly (R-trees).</li>
+<li>Every approach uses a cheap approximate index for candidates and an
+exact geometric test to filter.</li>
+<li>Z-order (geohash) is simple and prefix-friendly but has edge jumps,
+so radius queries check a cell plus 8 neighbours. Redis GEO stores
+52-bit interleaved geohashes as sorted-set scores, with haversine
+distances accurate to about 0.5%.</li>
+<li>S2 projects onto a cube, uses Hilbert curves, levels 0 to 30 (leaf
+cells about 1 cm) and 64-bit IDs where a cell’s descendants form one ID
+range; region coverings approximate shapes with a few mixed-size
+cells.</li>
+<li>H3 uses hexagons on an icosahedron: 16 resolutions, each 1/7 the
+area, 12 pentagons, 64-bit IDs. Equal-distance neighbours make it ideal
+for aggregation and smoothing.</li>
+<li>PostGIS uses GiST (R-tree-style) indexes; use
+<code>ST_DWithin</code> for distance filters and
+<code>ORDER BY &lt;-&gt; LIMIT</code> for index-assisted nearest
+neighbours.</li>
+<li>A nearby-drivers service is an in-memory cell index sharded by
+coarse cell, with exact filtering, ETA-based ranking, hot-spot handling
+and a consistent dispatch step.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Where in your product does a query ask “what’s near here?” or “which
+area contains this?”, and how is it implemented today? Would it survive
+10x more data?</li>
+<li>A radius query uses geohash cells but misses results near cell
+boundaries. What’s the likely bug, and how would you fix it?</li>
+<li>When would you choose H3 hexagons over S2 squares, and vice versa?
+Think about aggregation, exact coverage and nesting.</li>
+<li>A stadium empties and one cell suddenly holds 50,000 riders and
+2,000 drivers. What happens to your sharding and query latency, and what
+would you change?</li>
+<li>How long should you keep precise location history, and at what
+resolution should analytics see it? What would a privacy review ask
+you?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Isaac Brodsky, “H3: Uber’s Hexagonal Hierarchical Spatial Index”,
+Uber Engineering, June 2018. https://www.uber.com/blog/h3/</li>
+<li>S2 Geometry, “S2Cell Hierarchy” developer guide (cube projection,
+levels, Hilbert ordering, cell IDs, region coverer).
+https://s2geometry.io/devguide/s2cell_hierarchy</li>
+<li>Redis documentation, <code>GEOADD</code> and <code>GEOSEARCH</code>
+(sorted-set storage, 52-bit geohash, 1+8 area search, haversine error,
+latitude limits). https://redis.io/docs/latest/commands/geoadd/</li>
+<li>PostGIS documentation, <code>ST_DWithin</code>.
+https://postgis.net/docs/ST_DWithin.html</li>
+<li>Martin Davis, “A Deep Dive into PostGIS Nearest Neighbor Search”,
+Crunchy Data, April 2020.
+https://www.crunchydata.com/blog/a-deep-dive-into-postgis-nearest-neighbor-search</li>
+<li>Antonin Guttman, “R-Trees: A Dynamic Index Structure for Spatial
+Searching”, SIGMOD 1984.</li>
+<li>Gustavo Niemeyer, geohash (2008); MongoDB documentation on
+<code>2dsphere</code> indexes; CockroachDB spatial indexing
+documentation; Lucene BKD tree documentation.</li>
+<li>H3 documentation (h3geo.org) for current API names such as
+<code>gridDisk</code>.</li>
+<li>Earlier readings on this site: database indexing, consistent hashing
+and partitioning, Redis internals, vector search, caching at scale.</li>
+</ul>
+<p><em>Verification note: H3’s design rationale, structure (16
+resolutions, aperture 7, 122 base cells, 12 pentagons, 64-bit IDs) and
+compaction example; S2’s cube projection, levels, leaf size, ID layout,
+range containment and coverer defaults; Redis GEO’s storage, search
+method, error bound and limits; ST_DWithin’s units and index behaviour;
+and the PostGIS KNN example timings were checked against the cited pages
+today. Geohash’s origin and character sizes, haversine and ellipsoidal
+formulas, R-tree and quadtree descriptions, MongoDB/CockroachDB use of
+S2, Lucene BKD trees, H3’s newer function names and approximate cell
+sizes per resolution, and the nearby-drivers design numbers are from
+memory or illustrative rather than re-checked today.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/databases.html">Databases</a><a class="chip" href="/topics/distributed-systems.html">Distributed Systems</a></div>
+          <div class="daynav"><a href="/reading/gc-tail-latency.html"><div class="kicker">← Older · Dec 26</div><div class="t">Garbage collection and tail latency in backend services</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
