@@ -1,0 +1,68 @@
+<svg viewBox="0 0 760 420" role="img" aria-label="Left: a hierarchical timing wheel. An inner wheel of 8 one-millisecond buckets holds timers due within 8 ms; a pointer advances one bucket per tick and fires everything in the current bucket. Timers further out go to an overflow wheel whose buckets each span 8 ms, and are moved down to the inner wheel as their time approaches. Insert and cancel are constant time. Right: a durable scheduler. Clients call a schedule API, which writes the task with its due time to a task store indexed by due time. Pollers or leased partitions scan for due tasks every second or two, claim them, and push them to a work queue. Workers execute, heartbeat while running, and write results back; failures are retried with backoff or sent to a dead letter queue." font-size="13"><defs><marker id="sc1229" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Two layers of "do this later": in-memory timers and durable schedules</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Timing wheels make millions of short timers cheap inside one process; a durable scheduler survives restarts and runs tasks across a fleet.</text>
+<text x="24" y="80" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Hierarchical timing wheel (Kafka purgatory, Netty, Linux)</text>
+<path d="M120.0,156.0 L120.0,112.0 A78,78 0 0 1 175.2,134.8 L144.0,166.0 A34,34 0 0 0 120.0,156.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.35" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="141.4" y="141.8" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">0ms</text>
+<path d="M144.0,166.0 L175.2,134.8 A78,78 0 0 1 198.0,190.0 L154.0,190.0 A34,34 0 0 0 144.0,166.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="171.7" y="172.1" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">1ms</text>
+<path d="M154.0,190.0 L198.0,190.0 A78,78 0 0 1 175.2,245.2 L144.0,214.0 A34,34 0 0 0 154.0,190.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="171.7" y="214.9" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">2ms</text>
+<path d="M144.0,214.0 L175.2,245.2 A78,78 0 0 1 120.0,268.0 L120.0,224.0 A34,34 0 0 0 144.0,214.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="141.4" y="245.2" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">3ms</text>
+<path d="M120.0,224.0 L120.0,268.0 A78,78 0 0 1 64.8,245.2 L96.0,214.0 A34,34 0 0 0 120.0,224.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="98.6" y="245.2" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">4ms</text>
+<path d="M96.0,214.0 L64.8,245.2 A78,78 0 0 1 42.0,190.0 L86.0,190.0 A34,34 0 0 0 96.0,214.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="68.3" y="214.9" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">5ms</text>
+<path d="M86.0,190.0 L42.0,190.0 A78,78 0 0 1 64.8,134.8 L96.0,166.0 A34,34 0 0 0 86.0,190.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="68.3" y="172.1" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">6ms</text>
+<path d="M96.0,166.0 L64.8,134.8 A78,78 0 0 1 120.0,112.0 L120.0,156.0 A34,34 0 0 0 96.0,166.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="98.6" y="141.8" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">7ms</text>
+<line x1="120" y1="190" x2="131.5" y2="162.3" stroke="var(--cds-chart-categorical-3)" stroke-width="2" marker-end="url(#sc1229)"></line>
+<text x="120" y="290" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">tick = 1 ms, 8 buckets: timers due in 0-7 ms</text>
+<path d="M290.0,160.0 L290.0,126.0 A64,64 0 0 1 335.3,144.7 L311.2,168.8 A30,30 0 0 0 290.0,160.0 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="308.0" y="150.1" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">8-15</text>
+<path d="M311.2,168.8 L335.3,144.7 A64,64 0 0 1 354.0,190.0 L320.0,190.0 A30,30 0 0 0 311.2,168.8 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="333.4" y="175.5" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">16-23</text>
+<path d="M320.0,190.0 L354.0,190.0 A64,64 0 0 1 335.3,235.3 L311.2,211.2 A30,30 0 0 0 320.0,190.0 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="333.4" y="211.5" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">24-31</text>
+<path d="M311.2,211.2 L335.3,235.3 A64,64 0 0 1 290.0,254.0 L290.0,220.0 A30,30 0 0 0 311.2,211.2 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="308.0" y="236.9" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">32-39</text>
+<path d="M290.0,220.0 L290.0,254.0 A64,64 0 0 1 244.7,235.3 L268.8,211.2 A30,30 0 0 0 290.0,220.0 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="272.0" y="236.9" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">40-47</text>
+<path d="M268.8,211.2 L244.7,235.3 A64,64 0 0 1 226.0,190.0 L260.0,190.0 A30,30 0 0 0 268.8,211.2 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="246.6" y="211.5" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">48-55</text>
+<path d="M260.0,190.0 L226.0,190.0 A64,64 0 0 1 244.7,144.7 L268.8,168.8 A30,30 0 0 0 260.0,190.0 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="246.6" y="175.5" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">56-63</text>
+<path d="M268.8,168.8 L244.7,144.7 A64,64 0 0 1 290.0,126.0 L290.0,160.0 A30,30 0 0 0 268.8,168.8 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="272.0" y="150.1" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">...</text>
+<text x="290" y="290" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">overflow wheel: each bucket = 8 ms</text>
+<path d="M262,140 C230,110 170,104 150,116" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#sc1229)"></path>
+<text x="206" y="104" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">re-insert as time nears</text>
+<text x="24" y="318" font-size="10" fill="var(--cds-text-secondary)">Each bucket is a linked list: insert and cancel are O(1),</text>
+<text x="24" y="333" font-size="10" fill="var(--cds-text-secondary)">firing a tick handles one bucket. A heap is O(log n) per timer.</text>
+<text x="24" y="348" font-size="10" fill="var(--cds-text-secondary)">Kafka's 2015 benchmark used 1 ms ticks and 20-slot wheels.</text>
+<text x="420" y="80" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Durable scheduler (Dropbox ATF-style)</text>
+<rect x="420" y="92" width="316" height="42" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="578" y="110" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Schedule API</text>
+<text x="578" y="125" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">task id, due time, payload, idempotency key</text>
+<line x1="578" y1="134" x2="578" y2="148" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#sc1229)"></line>
+<rect x="420" y="150" width="316" height="42" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="578" y="168" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Task store indexed by due time</text>
+<text x="578" y="183" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">rows survive restarts; partitioned by time or hash</text>
+<line x1="578" y1="192" x2="578" y2="206" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#sc1229)"></line>
+<rect x="420" y="208" width="316" height="42" rx="7" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="578" y="226" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Pollers / leased partitions</text>
+<text x="578" y="241" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">every 1-2 s: claim due tasks, push to queue</text>
+<line x1="578" y1="250" x2="578" y2="264" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#sc1229)"></line>
+<rect x="420" y="266" width="316" height="42" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="578" y="284" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Work queue per type and priority</text>
+<text x="578" y="299" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">isolates noisy task types</text>
+<line x1="578" y1="308" x2="578" y2="322" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#sc1229)"></line>
+<rect x="420" y="324" width="316" height="42" rx="7" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="578" y="342" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Workers</text>
+<text x="578" y="357" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">claim, heartbeat, set result; retry or DLQ</text>
+<path d="M736,345 L750,345 L750,171 L738,171" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#sc1229)"></path>
+<text x="578" y="390" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">status and next-run time written back (dashed)</text>
+<text x="24" y="404" font-size="10.5" fill="var(--cds-text-secondary)">Dropbox ATF target: 95% of tasks start within 5 s of their scheduled time, at about 9,000 tasks per second, with at-least-once execution.</text>
+</svg>

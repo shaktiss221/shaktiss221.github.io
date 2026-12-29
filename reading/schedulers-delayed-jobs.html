@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Doing things later: timers, delay queues and distributed schedulers · The Daily Commit</title>
+  <meta name="description" content="How backend systems run work at a future time, from millisecond timeouts inside one process to millions of durable schedules across a fleet. Covers timer data structures (heaps versus hierarchical timing wheels, and Kafka&#x27;s purgatory redesign), delay queues and their limits (SQS&#x27;s 15 minutes), cron and its pitfalls (time zones, DST, missed and overlapping runs, the top-of-the-hour stampede, Kubernetes CronJob semantics), designing a durable scheduler (task store indexed by due time, polling and leasing, at-least-once execution, heartbeats, priorities, Dropbox&#x27;s ATF), managed options such as EventBridge Scheduler, workflow engines with durable timers, and an operations checklist.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Doing things later: timers, delay queues and distributed schedulers</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>16 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#the-spectrum-of-later">The spectrum of “later”</a><a href="#in-process-timers-heaps-and-timing-wheels">In-process timers:
+heaps and timing wheels</a><a href="#delay-queues-and-visibility-timeouts">Delay queues and
+visibility timeouts</a><a href="#cron-and-its-traps">Cron and its traps</a><a href="#designing-a-durable-scheduler">Designing a durable
+scheduler</a><a href="#managed-schedulers">Managed schedulers</a><a href="#workflow-engines-timers-inside-code">Workflow engines: timers
+inside code</a><a href="#correctness-exactly-once-effects-from-at-least-once-timers">Correctness: exactly-once effects from at-least-once timers</a><a href="#an-operations-checklist">An operations checklist</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 16 min left</div>
+      </nav>
+      <article class="article" data-slug="schedulers-delayed-jobs" data-minutes="16">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/messaging.html">Messaging</a> · December 29, 2026 · 16 min</div>
+        <h1>Doing things later: timers, delay queues and distributed schedulers</h1>
+        <p class="dek">How backend systems run work at a future time, from millisecond timeouts inside one process to millions of durable schedules across a fleet. Covers timer data structures (heaps versus hierarchical timing wheels, and Kafka&#x27;s purgatory redesign), delay queues and their limits (SQS&#x27;s 15 minutes), cron and its pitfalls (time zones, DST, missed and overlapping runs, the top-of-the-hour stampede, Kubernetes CronJob semantics), designing a durable scheduler (task store indexed by due time, polling and leasing, at-least-once execution, heartbeats, priorities, Dropbox&#x27;s ATF), managed options such as EventBridge Scheduler, workflow engines with durable timers, and an operations checklist.</p>
+<p>A surprising share of backend work is “do this later.” Retry this
+request in 200 milliseconds. Time out this RPC after 2 seconds. Send a
+reminder email in 24 hours. Cancel this unpaid order after 30 minutes.
+Renew this subscription on the 1st of next month. Run the billing job
+every night at 02:00 in each customer’s time zone. These look like one
+feature, but they span six orders of magnitude in time and very
+different reliability needs: a timeout that fires 5 ms late is fine and
+must not survive a restart, while a subscription renewal must happen
+exactly once even if every server reboots in between. This reading walks
+up that ladder: the data structures behind in-process timers, delay
+queues and their limits, cron and its traps, how to build or choose a
+durable distributed scheduler, and how workflow engines fold timers into
+code.</p>
+<h2 id="the-spectrum-of-later">1. The spectrum of “later”</h2>
+<p>It helps to sort delayed work by two questions: <strong>how far in
+the future</strong> and <strong>what happens if the process
+dies</strong>.</p>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Kind</th>
+<th>Typical delay</th>
+<th>Survive restart?</th>
+<th>Typical tool</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Timeouts, retries with backoff, heartbeats</td>
+<td>Milliseconds to seconds</td>
+<td>No</td>
+<td>In-process timers (timing wheels, heaps)</td>
+</tr>
+<tr class="even">
+<td>Short deferrals (“retry in 30 s”, “debounce”)</td>
+<td>Seconds to minutes</td>
+<td>Usually yes</td>
+<td>Delay queues, visibility timeouts</td>
+</tr>
+<tr class="odd">
+<td>Business timers (“cancel order in 30 min”, “remind in 24 h”)</td>
+<td>Minutes to days</td>
+<td>Yes</td>
+<td>Durable scheduler, workflow engine</td>
+</tr>
+<tr class="even">
+<td>Recurring jobs (“nightly at 02:00”, “every 5 min”)</td>
+<td>Fixed cadence</td>
+<td>Yes</td>
+<td>Cron, Kubernetes CronJob, managed schedulers</td>
+</tr>
+<tr class="odd">
+<td>Calendar logic (“1st of each month in the user’s time zone”)</td>
+<td>Months</td>
+<td>Yes</td>
+<td>Durable scheduler with time-zone-aware rules</td>
+</tr>
+</tbody>
+</table>
+<p>Most incidents come from using a tool from one row for a job in
+another: an in-memory <code>setTimeout</code> for a 24-hour reminder
+(lost on deploy), a cron job for per-user schedules (one job iterating
+millions of rows at midnight), or a database poll every 100 ms for
+millisecond timeouts.</p>
+<h2 id="in-process-timers-heaps-and-timing-wheels">2. In-process timers:
+heaps and timing wheels</h2>
+<p>Inside one process, timers are a data structure problem. A server may
+hold hundreds of thousands of pending timeouts (one per open request or
+connection), and most are cancelled before they fire because the request
+completed.</p>
+<p><strong>Priority queues (heaps)</strong> are the textbook answer:
+insert each timer keyed by expiry time; a thread sleeps until the
+earliest expiry, pops it and fires it. Insert and delete-min cost O(log
+n). Cancelling an arbitrary timer is awkward: either O(n) search, or
+lazy deletion where cancelled entries stay in the heap until they reach
+the top. Java’s <code>DelayQueue</code> and <code>java.util.Timer</code>
+work this way.</p>
+<p><strong>Timing wheels</strong> (Varghese and Lauck, published in 1987
+and later expanded) trade precision for constant-time operations. A
+wheel is a circular array of buckets, each covering one tick (say 1 ms).
+A pointer advances one bucket per tick and fires everything in that
+bucket. Inserting a timer due in 5 ticks means appending it to the
+bucket 5 positions ahead: O(1). If each bucket is a doubly linked list
+and each timer keeps a reference to its list node, cancelling is also
+O(1).</p>
+<p>A single wheel covers only <code>buckets × tick</code>.
+<strong>Hierarchical timing wheels</strong> handle longer delays the way
+a clock has hour, minute and second hands: timers too far out go into a
+coarser overflow wheel (each bucket spanning a whole rotation of the
+finer wheel), and are moved down to finer wheels as their time
+approaches.</p>
+<figure class="diagram"><svg viewBox="0 0 760 420" role="img" aria-label="Left: a hierarchical timing wheel. An inner wheel of 8 one-millisecond buckets holds timers due within 8 ms; a pointer advances one bucket per tick and fires everything in the current bucket. Timers further out go to an overflow wheel whose buckets each span 8 ms, and are moved down to the inner wheel as their time approaches. Insert and cancel are constant time. Right: a durable scheduler. Clients call a schedule API, which writes the task with its due time to a task store indexed by due time. Pollers or leased partitions scan for due tasks every second or two, claim them, and push them to a work queue. Workers execute, heartbeat while running, and write results back; failures are retried with backoff or sent to a dead letter queue." font-size="13"><defs><marker id="sc1229" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Two layers of "do this later": in-memory timers and durable schedules</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Timing wheels make millions of short timers cheap inside one process; a durable scheduler survives restarts and runs tasks across a fleet.</text>
+<text x="24" y="80" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Hierarchical timing wheel (Kafka purgatory, Netty, Linux)</text>
+<path d="M120.0,156.0 L120.0,112.0 A78,78 0 0 1 175.2,134.8 L144.0,166.0 A34,34 0 0 0 120.0,156.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.35" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="141.4" y="141.8" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">0ms</text>
+<path d="M144.0,166.0 L175.2,134.8 A78,78 0 0 1 198.0,190.0 L154.0,190.0 A34,34 0 0 0 144.0,166.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="171.7" y="172.1" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">1ms</text>
+<path d="M154.0,190.0 L198.0,190.0 A78,78 0 0 1 175.2,245.2 L144.0,214.0 A34,34 0 0 0 154.0,190.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="171.7" y="214.9" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">2ms</text>
+<path d="M144.0,214.0 L175.2,245.2 A78,78 0 0 1 120.0,268.0 L120.0,224.0 A34,34 0 0 0 144.0,214.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="141.4" y="245.2" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">3ms</text>
+<path d="M120.0,224.0 L120.0,268.0 A78,78 0 0 1 64.8,245.2 L96.0,214.0 A34,34 0 0 0 120.0,224.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="98.6" y="245.2" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">4ms</text>
+<path d="M96.0,214.0 L64.8,245.2 A78,78 0 0 1 42.0,190.0 L86.0,190.0 A34,34 0 0 0 96.0,214.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="68.3" y="214.9" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">5ms</text>
+<path d="M86.0,190.0 L42.0,190.0 A78,78 0 0 1 64.8,134.8 L96.0,166.0 A34,34 0 0 0 86.0,190.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="68.3" y="172.1" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">6ms</text>
+<path d="M96.0,166.0 L64.8,134.8 A78,78 0 0 1 120.0,112.0 L120.0,156.0 A34,34 0 0 0 96.0,166.0 Z" fill="var(--cds-chart-categorical-2)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-2)" stroke-width="1"></path>
+<text x="98.6" y="141.8" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">7ms</text>
+<line x1="120" y1="190" x2="131.5" y2="162.3" stroke="var(--cds-chart-categorical-3)" stroke-width="2" marker-end="url(#sc1229)"></line>
+<text x="120" y="290" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">tick = 1 ms, 8 buckets: timers due in 0-7 ms</text>
+<path d="M290.0,160.0 L290.0,126.0 A64,64 0 0 1 335.3,144.7 L311.2,168.8 A30,30 0 0 0 290.0,160.0 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="308.0" y="150.1" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">8-15</text>
+<path d="M311.2,168.8 L335.3,144.7 A64,64 0 0 1 354.0,190.0 L320.0,190.0 A30,30 0 0 0 311.2,168.8 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="333.4" y="175.5" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">16-23</text>
+<path d="M320.0,190.0 L354.0,190.0 A64,64 0 0 1 335.3,235.3 L311.2,211.2 A30,30 0 0 0 320.0,190.0 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="333.4" y="211.5" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">24-31</text>
+<path d="M311.2,211.2 L335.3,235.3 A64,64 0 0 1 290.0,254.0 L290.0,220.0 A30,30 0 0 0 311.2,211.2 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="308.0" y="236.9" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">32-39</text>
+<path d="M290.0,220.0 L290.0,254.0 A64,64 0 0 1 244.7,235.3 L268.8,211.2 A30,30 0 0 0 290.0,220.0 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="272.0" y="236.9" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">40-47</text>
+<path d="M268.8,211.2 L244.7,235.3 A64,64 0 0 1 226.0,190.0 L260.0,190.0 A30,30 0 0 0 268.8,211.2 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="246.6" y="211.5" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">48-55</text>
+<path d="M260.0,190.0 L226.0,190.0 A64,64 0 0 1 244.7,144.7 L268.8,168.8 A30,30 0 0 0 260.0,190.0 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="246.6" y="175.5" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">56-63</text>
+<path d="M268.8,168.8 L244.7,144.7 A64,64 0 0 1 290.0,126.0 L290.0,160.0 A30,30 0 0 0 268.8,168.8 Z" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-4)" stroke-width="1"></path>
+<text x="272.0" y="150.1" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">...</text>
+<text x="290" y="290" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">overflow wheel: each bucket = 8 ms</text>
+<path d="M262,140 C230,110 170,104 150,116" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#sc1229)"></path>
+<text x="206" y="104" text-anchor="middle" font-size="9.5" fill="var(--cds-text-secondary)">re-insert as time nears</text>
+<text x="24" y="318" font-size="10" fill="var(--cds-text-secondary)">Each bucket is a linked list: insert and cancel are O(1),</text>
+<text x="24" y="333" font-size="10" fill="var(--cds-text-secondary)">firing a tick handles one bucket. A heap is O(log n) per timer.</text>
+<text x="24" y="348" font-size="10" fill="var(--cds-text-secondary)">Kafka's 2015 benchmark used 1 ms ticks and 20-slot wheels.</text>
+<text x="420" y="80" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Durable scheduler (Dropbox ATF-style)</text>
+<rect x="420" y="92" width="316" height="42" rx="7" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="578" y="110" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Schedule API</text>
+<text x="578" y="125" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">task id, due time, payload, idempotency key</text>
+<line x1="578" y1="134" x2="578" y2="148" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#sc1229)"></line>
+<rect x="420" y="150" width="316" height="42" rx="7" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="578" y="168" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Task store indexed by due time</text>
+<text x="578" y="183" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">rows survive restarts; partitioned by time or hash</text>
+<line x1="578" y1="192" x2="578" y2="206" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#sc1229)"></line>
+<rect x="420" y="208" width="316" height="42" rx="7" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="578" y="226" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Pollers / leased partitions</text>
+<text x="578" y="241" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">every 1-2 s: claim due tasks, push to queue</text>
+<line x1="578" y1="250" x2="578" y2="264" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#sc1229)"></line>
+<rect x="420" y="266" width="316" height="42" rx="7" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="578" y="284" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Work queue per type and priority</text>
+<text x="578" y="299" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">isolates noisy task types</text>
+<line x1="578" y1="308" x2="578" y2="322" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#sc1229)"></line>
+<rect x="420" y="324" width="316" height="42" rx="7" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="578" y="342" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Workers</text>
+<text x="578" y="357" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">claim, heartbeat, set result; retry or DLQ</text>
+<path d="M736,345 L750,345 L750,171 L738,171" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#sc1229)"></path>
+<text x="578" y="390" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">status and next-run time written back (dashed)</text>
+<text x="24" y="404" font-size="10.5" fill="var(--cds-text-secondary)">Dropbox ATF target: 95% of tasks start within 5 s of their scheduled time, at about 9,000 tasks per second, with at-least-once execution.</text>
+</svg></figure>
+<p><strong>Kafka’s purgatory</strong> is a well-documented example.
+Kafka brokers park requests that can’t complete yet (a produce request
+waiting for <code>acks=all</code>, a fetch waiting for enough data) in a
+“purgatory” with a timeout. Yasuhiro Matsuda’s 2015 Confluent post
+explains the problem with the old design, built on
+<code>DelayQueue</code>: O(log n) inserts, no efficient cancellation,
+and completed requests lingering until a reaper thread purged them,
+which under load could exhaust the heap. The redesign used hierarchical
+timing wheels with a 1 ms tick: O(1) cancel, insert cost proportional to
+the (small) number of wheel levels, and only buckets, not individual
+requests, placed in a <code>DelayQueue</code> to drive time forward. In
+a microbenchmark with 1 ms ticks, 20-slot wheels and a 200 ms timeout,
+the old design saturated at about 25,000 requests per second in the
+high-timeout case while the new one reached about 105,000.</p>
+<p>Netty’s <code>HashedWheelTimer</code>, Linux kernel timers and many
+RPC frameworks use the same idea. The lesson for application code: if
+you create a timer per request, use your runtime’s efficient timer
+facility (and cancel timers on completion) rather than spawning a thread
+or goroutine that sleeps.</p>
+<h2 id="delay-queues-and-visibility-timeouts">3. Delay queues and
+visibility timeouts</h2>
+<p>The next step up is “run this in N seconds, even if I restart.”
+Message queues offer two related features:</p>
+<ul>
+<li><strong>Delay queues and per-message timers.</strong> Amazon SQS can
+hide a message for a delay after it is sent, either for the whole queue
+or per message (<code>DelaySeconds</code>). The maximum is <strong>15
+minutes</strong>. RabbitMQ has a delayed-message exchange plugin, and
+many teams emulate delays with per-message TTLs and dead-letter
+exchanges. Redis-based job libraries (Sidekiq, BullMQ and others) store
+scheduled jobs in a sorted set keyed by run time and move them to the
+ready queue when due.</li>
+<li><strong>Visibility timeouts.</strong> When a consumer receives an
+SQS message, it’s hidden for the visibility timeout; if the consumer
+doesn’t delete it in time, it reappears. SQS’s documentation draws the
+distinction cleanly: a delay hides a message when it’s first added,
+while a visibility timeout hides it only after it’s consumed. Visibility
+timeouts give you retry-with-delay almost for free: don’t delete the
+message, optionally extend or shorten its visibility, and it comes
+back.</li>
+</ul>
+<p>The limits shape designs. A 15-minute ceiling means delay queues are
+for short deferrals: backoff between retries, debouncing, batching
+windows. For “remind in 24 hours,” people sometimes chain delays
+(re-enqueue with another 15 minutes until the due time arrives), which
+works but multiplies message traffic and makes the delay hard to inspect
+or cancel. Past a few minutes, a durable store designed for scheduled
+tasks is usually the better tool.</p>
+<h2 id="cron-and-its-traps">4. Cron and its traps</h2>
+<p>Cron, from 1970s Unix, is still the default way to run something on a
+schedule: <code>0 2 * * *</code> runs at 02:00 every day. Its semantics
+are simple on one machine, and full of traps in a distributed
+system.</p>
+<p><strong>Which machine?</strong> A cron entry on every server runs the
+job on every server. A cron entry on one server stops running when that
+server is replaced. Distributed alternatives either run cron in one
+elected leader, use a scheduler service, or rely on a platform feature
+such as Kubernetes CronJob.</p>
+<p><strong>Time zones and daylight saving time.</strong> “02:00 every
+day” in a zone with DST doesn’t exist on the spring-forward day and
+happens twice on the fall-back day. Different implementations skip, run
+once or run twice. Schedule in UTC unless the business meaning is local
+time, and when it is local (billing at midnight in the customer’s zone),
+make the behaviour on DST transitions an explicit decision and test it.
+Kubernetes added a stable <code>timeZone</code> field to CronJob in
+version 1.27; before that, schedules used the controller’s local
+time.</p>
+<p><strong>Missed runs.</strong> If the scheduler is down at 02:00,
+should the job run when it comes back, run once for all missed slots, or
+skip? Kubernetes CronJob’s <code>startingDeadlineSeconds</code> bounds
+how late a run may start; runs that miss the deadline are skipped. Batch
+jobs that process “yesterday’s data” usually want to catch up; jobs that
+send “good morning” notifications usually don’t.</p>
+<p><strong>Overlapping runs.</strong> If the 02:00 run is still going at
+03:00, should the next run start? Kubernetes offers
+<code>concurrencyPolicy</code>: <code>Allow</code> (the default, runs
+overlap), <code>Forbid</code> (skip the new run) and
+<code>Replace</code> (cancel the old run and start the new one).
+Overlapping runs of a non-idempotent job are a classic source of
+double-charging and duplicate emails.</p>
+<p><strong>“Approximately once.”</strong> The Kubernetes documentation
+is candid that a CronJob creates a Job “approximately once per execution
+time”: in some circumstances two Jobs might be created, or none, so “the
+Jobs that you define should be idempotent.” That’s true of nearly every
+distributed scheduler, and it’s the most important sentence in this
+reading.</p>
+<p><strong>The top-of-the-hour stampede.</strong> Humans pick round
+numbers. Thousands of jobs scheduled at <code>0 * * * *</code> or
+midnight hit databases and downstream APIs at the same second, creating
+load spikes that look like attacks. Add jitter: spread recurring jobs
+across the hour with a hash of the job ID, or use a scheduler that
+supports flexible windows (EventBridge Scheduler, below, has one
+specifically to spread invocations and reduce load on targets).</p>
+<p><strong>Cron is for system jobs, not per-user schedules.</strong> A
+nightly cron that queries “all subscriptions due today” and processes
+them in a loop works until it takes longer than a night, or fails
+halfway with no record of which ones were done. For per-entity
+schedules, store each schedule as its own durable task (section 5), or
+have the cron job only enqueue per-entity tasks, each idempotent.</p>
+<h2 id="designing-a-durable-scheduler">5. Designing a durable
+scheduler</h2>
+<p>When you need millions of individually scheduled tasks that survive
+restarts (reminders, expirations, renewals, follow-ups), the core design
+is the same everywhere:</p>
+<ol type="1">
+<li><strong>A schedule API</strong> that accepts a task type, payload,
+due time and an <strong>idempotency key</strong> (so scheduling the same
+thing twice doesn’t create two tasks). It returns a task ID that can be
+used to cancel or reschedule.</li>
+<li><strong>A durable task store indexed by due time.</strong> In a
+relational database this is a table with an index on
+<code>(due_at)</code> or <code>(partition, due_at)</code>; in a
+key-value store it’s often time-bucketed keys (for example, one
+partition per minute) so “what’s due now” is a narrow read.</li>
+<li><strong>Pollers that find due tasks and claim them.</strong> Every
+second or two, scan for tasks with <code>due_at &lt;= now</code> and a
+ready state, <strong>atomically claim</strong> them (a conditional
+update from <code>scheduled</code> to <code>enqueued</code>, or
+<code>SELECT ... FOR UPDATE SKIP LOCKED</code> in Postgres), and push
+them to a work queue. To scale, split the task space into partitions and
+lease each partition to one poller at a time, so pollers don’t fight
+over the same rows.</li>
+<li><strong>Workers</strong> that execute tasks,
+<strong>heartbeat</strong> while running long tasks, and record the
+result: success, retriable failure (reschedule with backoff by moving
+<code>due_at</code> forward) or fatal failure (dead-letter for humans to
+inspect).</li>
+<li><strong>A sweeper</strong> that finds tasks claimed long ago with no
+heartbeat (crashed worker) and makes them due again.</li>
+</ol>
+<p>This gives <strong>at-least-once</strong> execution: a task can run
+twice if a worker finishes the work but crashes before recording
+success, or if a heartbeat is missed and the task is re-dispatched while
+the original is still running. So task handlers must be idempotent
+(check-then-act with a unique key, conditional writes, or deduplication
+tables), as with any queue consumer.</p>
+<p><strong>Dropbox’s Async Task Framework</strong> (ATF), described by
+Arun Sai Krishnan in 2020, is a clear real-world instance. Clients call
+a Schedule RPC with a “lambda” (task type) and a scheduled time. The
+frontend writes the task to Edgestore, Dropbox’s metadata store, with
+the scheduled time as its next trigger timestamp. A Store Consumer polls
+for due tasks (calibrated to every 2 seconds) and pushes them to SQS,
+with <strong>one queue per lambda and priority</strong> for isolation.
+Per-host controllers pull from SQS and hand tasks to executors; a
+Heartbeat and Status Controller handles claim, heartbeat and result
+calls. Tasks move through states (new, enqueued, claimed, processing,
+retriable failure, success, fatal failure), and each state change pushes
+the next trigger time forward, so a stalled task is picked up again.
+Guarantees: <strong>at-least-once execution</strong>, at most one active
+execution per task (enforced by the claimed state, with executors
+terminating after three missed heartbeats), and isolation between task
+types. Its SLA was that <strong>95% of tasks start within 5
+seconds</strong> of their scheduled time, with 99.9% scheduling
+availability; it handled about 9,000 tasks per second against a design
+target of 10,000, for 100+ use cases.</p>
+<p>Design choices worth thinking through:</p>
+<ul>
+<li><strong>Polling interval versus precision.</strong> Polling every 2
+seconds means tasks start up to ~2 seconds late plus queueing. That’s
+fine for reminders; for sub-second precision, poll a short horizon ahead
+and hand near-due tasks to in-memory timing wheels in the workers.</li>
+<li><strong>Hot partitions.</strong> “Everything due at midnight” lands
+in one time bucket. Shard buckets by hash as well as time, and add
+jitter at scheduling time where the business allows.</li>
+<li><strong>Isolation.</strong> One task type with a slow handler or a
+retry storm shouldn’t delay others. Separate queues, worker pools or
+quotas per type and priority, as ATF does.</li>
+<li><strong>Cancellation and rescheduling.</strong> Users cancel orders
+and snooze reminders. Make cancel a state change checked at execution
+time, since a cancelled task may already be in the queue.</li>
+<li><strong>Payload versus reference.</strong> Store an entity ID and
+re-read current state at execution time rather than a snapshot payload.
+“Cancel the order if still unpaid” must check whether it’s still
+unpaid.</li>
+<li><strong>Observability.</strong> Track schedule lag (actual start
+minus due time) as the headline SLI, plus backlog of overdue tasks,
+retry and dead-letter rates per type.</li>
+</ul>
+<h2 id="managed-schedulers">6. Managed schedulers</h2>
+<p>Cloud providers now offer schedulers that cover a lot of this:</p>
+<ul>
+<li><strong>Amazon EventBridge Scheduler</strong>, launched in November
+2022, supports one-time (<code>at()</code>), rate and cron schedules
+with per-schedule time zones and DST handling, and invokes a wide range
+of AWS targets. AWS’s launch post describes scheduling “tens of millions
+of tasks,” with a default quota of a million schedules per account.
+Failed deliveries are retried with exponential backoff, by default for
+up to 24 hours and 185 attempts, with an optional SQS dead-letter queue.
+Its <strong>flexible time window</strong> spreads invocations across a
+window to protect downstream services from stampedes.</li>
+<li><strong>Google Cloud Scheduler</strong> and <strong>Cloud
+Tasks</strong> split recurring cron-style jobs from individually
+scheduled tasks with delivery to HTTP targets.</li>
+<li><strong>Azure</strong> offers Logic Apps and Functions timer
+triggers and scheduled Service Bus messages.</li>
+</ul>
+<p>They’re a good default for moderate scale when your targets live in
+the same cloud. The trade-offs are per-schedule cost at very large
+volumes, limits on payload size and schedule counts, coarser
+observability, and coupling to one provider.</p>
+<h2 id="workflow-engines-timers-inside-code">7. Workflow engines: timers
+inside code</h2>
+<p>Durable workflow engines (Temporal, Cadence, AWS Step Functions,
+Azure Durable Functions and others, covered in the sagas reading) take a
+different approach: the timer is part of a long-running function.</p>
+<pre><code>order = create_order()
+workflow.sleep(30 minutes)      # durable timer
+if not payment_received(order):
+    cancel(order)</code></pre>
+<p>The engine persists the workflow’s state and a timer record; when the
+timer fires, the workflow is resumed, possibly on a different machine,
+days later. This makes multi-step timed logic (wait for payment or
+cancel after 30 minutes; remind after 1 day, escalate after 3) read like
+straight-line code, with retries, timeouts and cancellation built in.
+The cost is operating (or paying for) the engine and learning its
+determinism rules. For simple, independent tasks, a scheduler is
+lighter; for chains of timed steps with branching, workflow engines are
+usually clearer.</p>
+<h2 id="correctness-exactly-once-effects-from-at-least-once-timers">8.
+Correctness: exactly-once effects from at-least-once timers</h2>
+<p>Every layer above fires timers <strong>at least once</strong> (or
+approximately once). Getting exactly-once <em>effects</em> is the
+application’s job, using the same tools as for queues (see the
+exactly-once reading):</p>
+<ul>
+<li><strong>Idempotency keys</strong> per task execution, recorded
+atomically with the effect (charge, email, state change). A second
+execution sees the key and does nothing.</li>
+<li><strong>Conditional state transitions.</strong> “Cancel order if
+status is <code>pending_payment</code>” as a single conditional update
+means a duplicate or late execution is a no-op.</li>
+<li><strong>Fencing for long tasks.</strong> If a task can be
+re-dispatched while the original is still running, use a lease with a
+fencing token so the stale worker’s writes are rejected (the distributed
+locks reading covers this).</li>
+<li><strong>Clock discipline.</strong> Schedulers compare
+<code>due_at</code> to <code>now</code>. Use one clock source (the
+database’s, or well-synchronised hosts), store times in UTC, and keep
+time zone rules (IANA tzdata) up to date, since governments change DST
+rules with little notice.</li>
+</ul>
+<h2 id="an-operations-checklist">9. An operations checklist</h2>
+<ol type="1">
+<li>Pick the tool by delay and durability: in-process timers for
+request-scoped timeouts, delay queues for short deferrals, a durable
+scheduler or workflow engine for business timers, cron-like scheduling
+only for system jobs.</li>
+<li>Make every scheduled handler idempotent, and assume duplicates and
+occasional misses.</li>
+<li>Schedule in UTC unless business semantics are local; decide and test
+DST behaviour explicitly.</li>
+<li>Configure missed-run and overlap behaviour deliberately
+(<code>startingDeadlineSeconds</code>, <code>concurrencyPolicy</code> or
+equivalents).</li>
+<li>Add jitter or flexible windows to avoid top-of-the-hour
+stampedes.</li>
+<li>Store references, not snapshots, and re-check state at execution
+time; support cancellation as a state checked at run time.</li>
+<li>Isolate task types with separate queues, pools or quotas.</li>
+<li>Monitor schedule lag, overdue backlog, retries and dead letters per
+task type; alert on lag, not just failures.</li>
+<li>Cancel in-process timers when the work completes, and use your
+runtime’s efficient timer facility rather than sleeping threads.</li>
+<li>Test restarts: kill the scheduler and workers mid-run and verify
+tasks are neither lost nor double-applied.</li>
+</ol>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>“Later” spans milliseconds to months; choose tools by delay and by
+whether the work must survive a restart.</li>
+<li>Heaps give O(log n) timers with awkward cancellation; hierarchical
+timing wheels give O(1) insert and cancel. Kafka’s 2015 purgatory
+redesign raised a high-timeout microbenchmark from about 25,000 to about
+105,000 requests per second.</li>
+<li>SQS delay queues and message timers max out at 15 minutes;
+visibility timeouts hide messages after receipt and make
+retry-with-delay easy.</li>
+<li>Cron’s traps: which machine runs it, time zones and DST, missed
+runs, overlapping runs, top-of-the-hour stampedes, and per-user work
+crammed into one job. Kubernetes CronJob is explicitly “approximately
+once.”</li>
+<li>Durable schedulers store tasks indexed by due time, poll and
+atomically claim due tasks, use heartbeats and sweepers, and give
+at-least-once execution. Dropbox’s ATF started 95% of tasks within 5
+seconds at about 9,000 tasks per second.</li>
+<li>Managed schedulers (EventBridge Scheduler with retries, DLQs and
+flexible windows) and workflow engines (durable timers in code) cover
+many needs without building your own.</li>
+<li>Exactly-once effects come from idempotency keys, conditional
+transitions and fencing, not from the scheduler.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>List the delayed or scheduled work in your system. Which of it uses
+in-memory timers, queues, cron, a scheduler or a workflow engine? Is any
+of it in the wrong row of the table in section 1?</li>
+<li>What happens to your nightly jobs on the day clocks change for
+daylight saving time? Have you tested it?</li>
+<li>If your scheduler were down for an hour, which jobs should catch up
+and which should be skipped? Is that behaviour configured, or
+accidental?</li>
+<li>Pick one scheduled task handler and walk through what happens if it
+runs twice, or runs after the thing it acts on has changed. Is it
+safe?</li>
+<li>Do you have load spikes at the top of the hour or at midnight UTC?
+Which jobs cause them, and could jitter or flexible windows smooth
+them?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Arun Sai Krishnan, “Asynchronous Task Scheduling at Dropbox”,
+Dropbox Tech, November 2020.
+https://dropbox.tech/infrastructure/asynchronous-task-scheduling-at-dropbox</li>
+<li>Yasuhiro Matsuda, “Apache Kafka, Purgatory, and Hierarchical Timing
+Wheels”, Confluent Blog, October 2015.
+https://www.confluent.io/blog/apache-kafka-purgatory-hierarchical-timing-wheels/</li>
+<li>George Varghese and Anthony Lauck, “Hashed and Hierarchical Timing
+Wheels” (SOSP 1987; extended in IEEE/ACM Transactions on Networking,
+1997).</li>
+<li>Amazon SQS Developer Guide, “Amazon SQS delay queues” and “message
+timers”.
+https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-delay-queues.html</li>
+<li>Kubernetes documentation, “CronJob” (concurrency policy, starting
+deadline, time zones, approximately-once semantics).
+https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/</li>
+<li>AWS Compute Blog, “Introducing Amazon EventBridge Scheduler”,
+November 2022.
+https://aws.amazon.com/blogs/compute/introducing-amazon-eventbridge-scheduler/</li>
+<li>Netty <code>HashedWheelTimer</code> documentation; Temporal
+documentation on durable timers; PostgreSQL documentation on
+<code>SELECT ... FOR UPDATE SKIP LOCKED</code>.</li>
+<li>Earlier readings on this site: job queues, exactly-once delivery,
+sagas and durable execution, distributed locks and leases, Kubernetes
+control plane.</li>
+</ul>
+<p><em>Verification note: Dropbox ATF’s components, states, guarantees,
+SLA and scale; the Kafka purgatory problem, design and benchmark
+figures; SQS delay limits and the delay-versus-visibility distinction;
+Kubernetes CronJob’s concurrency policies, starting deadline, timeZone
+field and approximately-once wording; and EventBridge Scheduler’s
+schedule types, quotas, retry defaults and flexible windows were checked
+against the cited pages today. The Varghese and Lauck publication
+details, heap and Netty descriptions, RabbitMQ and Redis-based delay
+techniques, Google and Azure offerings, and workflow-engine behaviour
+are from memory rather than re-checked today. The table, design guidance
+and checklist are my synthesis.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/messaging.html">Messaging</a><a class="chip" href="/topics/distributed-systems.html">Distributed Systems</a></div>
+          <div class="daynav"><a href="/reading/log4shell-case-study.html"><div class="kicker">← Older · Dec 28</div><div class="t">Case study: Log4Shell, the logging bug that broke the internet&#x27;s December</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
