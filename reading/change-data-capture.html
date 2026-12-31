@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Change data capture: turning your database log into a stream · The Daily Commit</title>
+  <meta name="description" content="How change data capture works and how to run it safely. Covers why dual writes fail, trigger/query/log-based CDC, Postgres logical decoding (slots, pgoutput, REPLICA IDENTITY, WAL retention and max_slot_wal_keep_size, idle_replication_slot_timeout, failover slots), MySQL row-based binlog and GTIDs, event shape and ordering, initial snapshots and Netflix&#x27;s DBLog watermark algorithm, Debezium incremental snapshots and signals, schema changes, delivery guarantees and idempotent consumers, the outbox pattern, use cases, and an operations checklist.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Change data capture: turning your database log into a stream</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>16 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#the-problem-keeping-two-systems-in-sync">The problem: keeping
+two systems in sync</a><a href="#three-ways-to-capture-changes">Three ways to capture
+changes</a><a href="#postgres-logical-decoding-and-replication-slots">Postgres:
+logical decoding and replication slots</a><a href="#mysql-the-binlog">MySQL: the binlog</a><a href="#what-a-change-event-looks-like">What a change event looks
+like</a><a href="#the-snapshot-problem">The snapshot problem</a><a href="#schema-changes">Schema changes</a><a href="#delivery-guarantees">Delivery guarantees</a><a href="#the-outbox-pattern">The outbox pattern</a><a href="#what-cdc-is-used-for">What CDC is used for</a><a href="#operating-cdc">Operating CDC</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 16 min left</div>
+      </nav>
+      <article class="article" data-slug="change-data-capture" data-minutes="16">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/databases.html">Databases</a> · December 31, 2026 · 16 min</div>
+        <h1>Change data capture: turning your database log into a stream</h1>
+        <p class="dek">How change data capture works and how to run it safely. Covers why dual writes fail, trigger/query/log-based CDC, Postgres logical decoding (slots, pgoutput, REPLICA IDENTITY, WAL retention and max_slot_wal_keep_size, idle_replication_slot_timeout, failover slots), MySQL row-based binlog and GTIDs, event shape and ordering, initial snapshots and Netflix&#x27;s DBLog watermark algorithm, Debezium incremental snapshots and signals, schema changes, delivery guarantees and idempotent consumers, the outbox pattern, use cases, and an operations checklist.</p>
+<p>Sooner or later, data in your main database has to go somewhere else:
+a search index, a cache, a warehouse, another team’s service. The
+obvious approach, writing to the database and then to the other system
+from application code, quietly loses or reorders data whenever a process
+crashes between the two writes. <strong>Change data capture
+(CDC)</strong> takes a different route. The database already records
+every committed change, in order, in its transaction log: the
+write-ahead log in Postgres, the binlog in MySQL. CDC reads that log and
+turns it into a stream of change events that anyone can consume. This
+one idea powers search indexing at Netflix, LinkedIn’s original data
+pipeline, most modern “sync to the warehouse” tools, and the
+transactional outbox pattern. This reading covers why CDC exists, how
+log-based capture works in Postgres and MySQL, the tricky problem of
+copying existing rows while changes keep flowing (with Netflix’s DBLog
+watermark algorithm), schema changes, delivery guarantees, and what
+tends to go wrong in operation.</p>
+<h2 id="the-problem-keeping-two-systems-in-sync">1. The problem: keeping
+two systems in sync</h2>
+<p>Suppose orders live in Postgres and you want them searchable in
+Elasticsearch. Three common approaches:</p>
+<p><strong>Dual writes.</strong> Application code writes to Postgres,
+then to Elasticsearch. If the process crashes after the first write, the
+index misses the order. If the second write fails and you retry later,
+two concurrent updates to the same order can reach the index in the
+opposite order from the database, leaving the index permanently wrong.
+Wrapping both in a distributed transaction (two-phase commit) is rarely
+available across such different systems and is fragile where it is.</p>
+<p><strong>Periodic polling.</strong> A job runs
+<code>SELECT * FROM orders WHERE updated_at &gt; :last_run</code>. It’s
+simple, but it misses deletes (the row is gone), misses intermediate
+states, depends on every writer maintaining <code>updated_at</code>
+correctly, can miss rows committed late with an earlier timestamp, and
+adds query load. Latency is the polling interval.</p>
+<p><strong>Log-based CDC.</strong> Read the database’s own transaction
+log. The log contains every committed insert, update and delete, in
+commit order, including deletes and changes made by any writer:
+application code, migrations, manual fixes. Capture adds little load on
+the database and needs no changes to application code.</p>
+<p>Netflix’s DBLog paper (Andreakis and Papapanagiotou, 2020) frames the
+motivation the same way: applications use several heterogeneous
+datastores, and dual writes and distributed transactions have limits in
+feasibility, robustness and maintenance. Martin Kleppmann’s writing and
+<em>Designing Data-Intensive Applications</em> make the broader
+argument: treat the database log as the source of truth and derive every
+other system from it.</p>
+<h2 id="three-ways-to-capture-changes">2. Three ways to capture
+changes</h2>
+<ul>
+<li><strong>Query-based:</strong> poll with timestamps or version
+columns, as above. Easy, no special permissions, but misses deletes and
+intermediate states.</li>
+<li><strong>Trigger-based:</strong> database triggers write each change
+to an audit table that a reader drains. Captures deletes and works on
+almost any database, but adds write latency to every transaction and
+puts more load on the primary.</li>
+<li><strong>Log-based:</strong> read the replication log. Complete,
+ordered, low overhead, but needs database-specific plumbing and
+permissions, and it ties your pipeline’s health to the database’s log
+retention.</li>
+</ul>
+<p>Log-based CDC has won for most purposes. Debezium (open source, built
+on Kafka Connect), cloud services like AWS DMS and Google Datastream,
+and many vendors’ connectors all read the log. The rest of this reading
+focuses on it.</p>
+<figure class="diagram"><svg viewBox="0 0 760 430" role="img" aria-label="Change data capture pipeline and the DBLog watermark technique. Top: the application writes to the database; the transaction log (Postgres WAL via logical decoding, or the MySQL row-based binlog) is read by a CDC connector, which publishes ordered change events to a Kafka topic per table, consumed by a search index, cache invalidation, a warehouse and other services. Bottom: a timeline of the log during one snapshot chunk. The connector writes a low watermark, selects a chunk of rows by primary key, writes a high watermark. Log events between the two watermarks for keys 3 and 7 are newer, so those rows are dropped from the chunk; the remaining rows are emitted at the high watermark, interleaved with the log, with no locks and no stalled stream." font-size="13"><defs><marker id="cd1231" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Change data capture: from the log to everyone else</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Read committed changes from the database log, publish them in order, and backfill existing rows without locks.</text>
+<rect x="24" y="74" width="92" height="56" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="70.0" y="98.0" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">App</text>
+<text x="70.0" y="113.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">writes rows</text>
+<rect x="140" y="74" width="130" height="56" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="205.0" y="92.0" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">Database</text>
+<text x="205.0" y="107.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">tables + log</text>
+<text x="205.0" y="120.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">WAL / binlog</text>
+<rect x="294" y="74" width="130" height="56" rx="8" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="359.0" y="92.0" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">CDC connector</text>
+<text x="359.0" y="107.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">logical decoding,</text>
+<text x="359.0" y="120.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">offsets, snapshots</text>
+<rect x="448" y="74" width="110" height="56" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="503.0" y="92.0" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">Kafka</text>
+<text x="503.0" y="107.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">topic per table,</text>
+<text x="503.0" y="120.0" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">keyed by PK</text>
+<rect x="592" y="66" width="144" height="20" rx="5" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="664" y="80" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">Search index</text>
+<line x1="558" y1="102" x2="590" y2="76" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#cd1231)"></line>
+<rect x="592" y="92" width="144" height="20" rx="5" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="664" y="106" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">Cache invalidation</text>
+<line x1="558" y1="102" x2="590" y2="102" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#cd1231)"></line>
+<rect x="592" y="118" width="144" height="20" rx="5" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1"></rect>
+<text x="664" y="132" text-anchor="middle" font-size="10.5" fill="var(--cds-text-primary)">Warehouse / lake</text>
+<line x1="558" y1="102" x2="590" y2="128" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#cd1231)"></line>
+<line x1="116" y1="102" x2="138" y2="102" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#cd1231)"></line>
+<line x1="270" y1="102" x2="292" y2="102" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#cd1231)"></line>
+<line x1="424" y1="102" x2="446" y2="102" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#cd1231)"></line>
+<text x="24" y="162" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">DBLog-style snapshot chunk (Netflix): interleave a chunk with the live log</text>
+<line x1="40" y1="232" x2="730" y2="232" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#cd1231)"></line>
+<text x="730" y="250" text-anchor="end" font-size="10" fill="var(--cds-text-secondary)">log position</text>
+<rect x="230" y="188" width="260" height="58" fill="var(--cds-chart-categorical-4)" fill-opacity="0.12"></rect>
+<line x1="230" y1="184" x2="230" y2="248" stroke="var(--cds-chart-categorical-4)" stroke-width="2"></line>
+<text x="230" y="180" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">low watermark</text>
+<line x1="490" y1="184" x2="490" y2="248" stroke="var(--cds-chart-categorical-4)" stroke-width="2"></line>
+<text x="490" y="180" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">high watermark</text>
+<circle cx="80" cy="232" r="11" fill="var(--cds-chart-categorical-2)" fill-opacity="0.25" stroke="var(--cds-chart-categorical-2)"></circle>
+<text x="80" y="236" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">k9</text>
+<circle cx="150" cy="232" r="11" fill="var(--cds-chart-categorical-2)" fill-opacity="0.25" stroke="var(--cds-chart-categorical-2)"></circle>
+<text x="150" y="236" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">k2</text>
+<circle cx="290" cy="232" r="11" fill="var(--cds-chart-categorical-3)" fill-opacity="0.25" stroke="var(--cds-chart-categorical-3)"></circle>
+<text x="290" y="236" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">k3</text>
+<circle cx="370" cy="232" r="11" fill="var(--cds-chart-categorical-3)" fill-opacity="0.25" stroke="var(--cds-chart-categorical-3)"></circle>
+<text x="370" y="236" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">k7</text>
+<circle cx="430" cy="232" r="11" fill="var(--cds-chart-categorical-2)" fill-opacity="0.25" stroke="var(--cds-chart-categorical-2)"></circle>
+<text x="430" y="236" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">k12</text>
+<circle cx="560" cy="232" r="11" fill="var(--cds-chart-categorical-2)" fill-opacity="0.25" stroke="var(--cds-chart-categorical-2)"></circle>
+<text x="560" y="236" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">k5</text>
+<circle cx="640" cy="232" r="11" fill="var(--cds-chart-categorical-2)" fill-opacity="0.25" stroke="var(--cds-chart-categorical-2)"></circle>
+<text x="640" y="236" text-anchor="middle" font-size="9.5" fill="var(--cds-text-primary)">k1</text>
+<text x="360" y="208" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">SELECT next chunk by PK here (k1..k8)</text>
+<text x="40" y="294" font-size="10.5" font-weight="600" fill="var(--cds-text-primary)">Chunk in memory</text>
+<rect x="40" y="300" width="34" height="22" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.2" stroke="var(--cds-chart-categorical-1)" ></rect>
+<text x="57" y="315" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">k1</text>
+<rect x="80" y="300" width="34" height="22" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.2" stroke="var(--cds-chart-categorical-1)" ></rect>
+<text x="97" y="315" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">k2</text>
+<rect x="120" y="300" width="34" height="22" rx="4" fill="var(--cds-chart-categorical-3)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-3)" stroke-dasharray="3 2"></rect>
+<text x="137" y="315" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">k3</text>
+<line x1="124" y1="311" x2="150" y2="311" stroke="var(--cds-chart-categorical-3)" stroke-width="1.5"></line>
+<rect x="160" y="300" width="34" height="22" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.2" stroke="var(--cds-chart-categorical-1)" ></rect>
+<text x="177" y="315" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">k4</text>
+<rect x="200" y="300" width="34" height="22" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.2" stroke="var(--cds-chart-categorical-1)" ></rect>
+<text x="217" y="315" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">k5</text>
+<rect x="240" y="300" width="34" height="22" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.2" stroke="var(--cds-chart-categorical-1)" ></rect>
+<text x="257" y="315" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">k6</text>
+<rect x="280" y="300" width="34" height="22" rx="4" fill="var(--cds-chart-categorical-3)" fill-opacity="0.08" stroke="var(--cds-chart-categorical-3)" stroke-dasharray="3 2"></rect>
+<text x="297" y="315" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">k7</text>
+<line x1="284" y1="311" x2="310" y2="311" stroke="var(--cds-chart-categorical-3)" stroke-width="1.5"></line>
+<rect x="320" y="300" width="34" height="22" rx="4" fill="var(--cds-chart-categorical-1)" fill-opacity="0.2" stroke="var(--cds-chart-categorical-1)" ></rect>
+<text x="337" y="315" text-anchor="middle" font-size="10" fill="var(--cds-text-primary)">k8</text>
+<text x="372" y="315" font-size="10" fill="var(--cds-text-secondary)">k3, k7 changed inside the window, so the log already has newer versions: drop them.</text>
+<path d="M200 324 C 300 360, 470 350, 490 250" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#cd1231)"></path>
+<text x="510" y="348" font-size="10" fill="var(--cds-text-secondary)">emit k1, k2, k4, k5, k6, k8 at the high watermark</text>
+<text x="24" y="396" font-size="10.5" fill="var(--cds-text-secondary)">No table locks, the log keeps flowing between chunks, progress is saved per chunk so snapshots can pause and resume,</text>
+<text x="24" y="414" font-size="10.5" fill="var(--cds-text-secondary)">and a row never goes back in time. Debezium's incremental snapshots use the same idea, triggered by a signal.</text>
+</svg></figure>
+<h2 id="postgres-logical-decoding-and-replication-slots">3. Postgres:
+logical decoding and replication slots</h2>
+<p>Postgres’s WAL records physical changes to pages, which is useless to
+an outside consumer. <strong>Logical decoding</strong> (since 9.4)
+translates WAL into logical row changes: “insert into
+<code>orders</code> this row,” “update this row from X to Y.”</p>
+<p>The pieces:</p>
+<ul>
+<li><strong><code>wal_level = logical</code></strong> makes Postgres
+write enough information into WAL for decoding.</li>
+<li>A <strong>replication slot</strong> represents one consumer’s
+position in the log. The consumer confirms how far it has processed (its
+confirmed flush LSN), and Postgres keeps every WAL segment the slot
+might still need.</li>
+<li>An <strong>output plugin</strong> formats decoded changes.
+<code>pgoutput</code> is the built-in plugin used by Postgres’s own
+logical replication and by Debezium; <code>wal2json</code> and
+<code>test_decoding</code> are alternatives.</li>
+<li>A <strong>publication</strong> chooses which tables are
+streamed.</li>
+<li><strong><code>REPLICA IDENTITY</code></strong> controls what an
+update or delete event contains about the old row. The default includes
+only the primary key; <code>FULL</code> includes the entire old row, at
+the cost of more WAL. Tables without a primary key need special
+handling.</li>
+<li>Changes are emitted <strong>at commit, in commit order</strong>,
+grouped by transaction. Uncommitted or rolled-back work never appears,
+although large in-progress transactions can be streamed in newer
+versions.</li>
+</ul>
+<p><strong>The big operational risk: slots retain WAL.</strong> A slot
+guarantees that WAL won’t be removed until its consumer confirms it. If
+the consumer stops (a crashed connector, a paused pipeline, a forgotten
+test slot), WAL piles up on the primary until the disk fills, and a full
+disk takes down the database, not just the pipeline. Postgres 13 added
+<strong><code>max_slot_wal_keep_size</code></strong>: if a slot’s
+<code>restart_lsn</code> falls behind the current position by more than
+this size, WAL can be removed anyway and the consumer may no longer be
+able to continue. The default is <code>-1</code>, unlimited, so you must
+set it deliberately. Postgres 18 adds
+<strong><code>idle_replication_slot_timeout</code></strong>, which
+invalidates slots that have been inactive longer than the timeout
+(default <code>0</code>, disabled; checked at checkpoints). Both trade
+“the pipeline breaks and needs a re-snapshot” for “the database stays
+up,” which is almost always the right trade. Monitor slot lag in
+<code>pg_replication_slots</code> and alert well before the limit.</p>
+<p><strong>Failover.</strong> Historically, logical slots existed only
+on the primary. After a failover, the new primary had no slot, and the
+CDC pipeline had to re-snapshot or risk missing changes. Postgres 17
+added the ability to synchronise logical slots to physical standbys
+(failover slots), and managed services have their own variants. Check
+how your platform handles this before you rely on CDC for anything
+critical.</p>
+<p><strong>Other gotchas:</strong> logical decoding doesn’t capture DDL
+(schema changes) or sequence values, and <code>TRUNCATE</code> handling
+depends on the version and plugin. Long-running transactions delay
+everything behind them, because changes are emitted at commit.</p>
+<h2 id="mysql-the-binlog">4. MySQL: the binlog</h2>
+<p>MySQL’s <strong>binary log</strong> exists for replication, and CDC
+tools act like a replica.</p>
+<ul>
+<li><strong><code>binlog_format = ROW</code></strong> logs the actual
+row images rather than SQL statements. Statement-based logging can’t be
+decoded reliably (think
+<code>UPDATE ... WHERE created_at &lt; NOW()</code>), so CDC requires
+row format.</li>
+<li><strong><code>binlog_row_image = FULL</code></strong> includes
+complete before and after images; <code>MINIMAL</code> saves space but
+gives consumers less.</li>
+<li><strong>GTIDs</strong> (global transaction identifiers) give each
+transaction a server-independent ID, so a connector can resume from the
+right place after the source fails over to a replica. Without them,
+positions are file name plus offset, which are specific to one
+server.</li>
+<li><strong>Retention</strong> is time-based
+(<code>binlog_expire_logs_seconds</code>) rather than consumer-based.
+That’s the opposite trade-off to Postgres slots: MySQL never fills its
+disk for a stalled consumer, but if the connector falls behind the
+retention window, it loses its place and has to re-snapshot. Managed
+services like RDS often default to short retention, so check it.</li>
+</ul>
+<p>Unlike Postgres, the binlog includes DDL statements, so connectors
+can track schema history, which Debezium stores in a separate schema
+history topic.</p>
+<p>Other databases have their own mechanisms: SQL Server CDC tables,
+Oracle LogMiner or XStream, MongoDB change streams over the oplog,
+DynamoDB Streams, Cassandra CDC commit logs. The principles are the
+same; the operational details differ.</p>
+<h2 id="what-a-change-event-looks-like">5. What a change event looks
+like</h2>
+<p>A typical event (Debezium’s envelope is the de facto convention)
+contains:</p>
+<ul>
+<li><strong><code>op</code></strong>: create, update, delete, or read (a
+row from a snapshot).</li>
+<li><strong><code>before</code></strong> and
+<strong><code>after</code></strong> row images. <code>before</code> may
+contain only the key, depending on replica identity or row image
+settings.</li>
+<li><strong><code>source</code></strong> metadata: database, table,
+transaction ID, log position (LSN or binlog file and position, or GTID),
+commit timestamp.</li>
+<li><strong>Key</strong>: the primary key, used as the Kafka message
+key.</li>
+</ul>
+<p><strong>Ordering.</strong> The database log is totally ordered, but
+Kafka only orders messages within a partition. Keying by primary key
+sends every change to a row to the same partition, so <strong>per-row
+order is preserved</strong>. Order across rows and tables is not, and
+neither are transaction boundaries, unless you use extra metadata
+(Debezium can emit transaction markers) and consumers reassemble them.
+For most consumers, such as a search index or a cache, per-row order is
+exactly what matters.</p>
+<p><strong>Deletes and compaction.</strong> A delete produces a delete
+event followed by a <strong>tombstone</strong> (a message with the key
+and a null value), so a compacted Kafka topic can eventually drop the
+key entirely. A compacted CDC topic then holds the latest state of every
+row, which is handy for bootstrapping new consumers.</p>
+<p><strong>Avoid time travel.</strong> The essential correctness
+property is that a consumer never sees an older version of a row after a
+newer one. Requirement (d) in the DBLog paper is exactly this: preserve
+the order of history.</p>
+<h2 id="the-snapshot-problem">6. The snapshot problem</h2>
+<p>The log tells you about changes, but it doesn’t contain the whole
+history. WAL and binlogs are retained for hours or days, not years. A
+new consumer needs the <strong>current state of every row</strong>, then
+the changes after that. This is the hardest part of CDC to get
+right.</p>
+<p><strong>The naive approach:</strong> pause, dump the table, note the
+log position, resume streaming from there. To get a consistent dump at a
+known log position, older tools locked tables or held a long-running
+transaction. On a big table that means hours of locks, or hours of
+holding back vacuum in Postgres, and no change events flow during the
+dump. The DBLog paper’s comparison notes that Debezium’s original
+snapshots took table locks, which on MySQL RDS could block writes for
+the whole selection, and that LinkedIn’s Databus (which used a separate
+bootstrap service) and Maxwell could deliver older row versions after
+newer ones.</p>
+<p><strong>DBLog’s watermark algorithm.</strong> Netflix designed DBLog
+(in production since 2018) to meet six requirements: snapshot at any
+time, pause and resume, never stall log processing, preserve history
+order, take no locks, and use no vendor-specific features. The trick is
+to interleave <strong>chunks</strong> of the table with the live log
+stream:</p>
+<ol type="1">
+<li>Pause processing of log events (briefly).</li>
+<li>Write a <strong>low watermark</strong>: update a row in a dedicated
+watermark table, which produces an event in the log.</li>
+<li><code>SELECT</code> the next chunk of rows ordered by primary key
+(say 1,000 rows after the last key processed) and hold it in
+memory.</li>
+<li>Write a <strong>high watermark</strong> the same way.</li>
+<li>Resume processing log events. While between the two watermarks,
+every log event for a key in the chunk means that row changed around the
+time of the select, and the log’s version is at least as new.
+<strong>Remove that key from the chunk.</strong></li>
+<li>When the high watermark event arrives, emit the remaining chunk
+rows, then carry on with the log.</li>
+</ol>
+<p>The output is a single stream where snapshot rows and log events are
+interleaved without ever going back in time, no locks are taken, the log
+never stalls for more than a moment, and progress is saved after each
+chunk (Netflix stored it in ZooKeeper), so snapshots can pause, resume
+and be triggered for one table or a set of keys at any time. The paper
+reports DBLog supporting MySQL, PostgreSQL and Aurora, deployed in about
+30 production services at Netflix for search indexing, database activity
+logging and schema migrations.</p>
+<p><strong>Debezium incremental snapshots</strong> adopted the same
+approach. You trigger one by inserting an <code>execute-snapshot</code>
+row into a <strong>signaling table</strong> (columns <code>id</code>,
+<code>type</code>, <code>data</code>), naming the tables to snapshot.
+The connector snapshots in chunks with watermarks while streaming
+continues, and an interrupted snapshot resumes where it stopped. This
+also solves the operational problem of adding a new table to an existing
+pipeline, or repairing one consumer, without restarting everything.</p>
+<h2 id="schema-changes">7. Schema changes</h2>
+<p>CDC exposes your database schema to every consumer, which makes
+schema evolution a cross-team problem.</p>
+<ul>
+<li><strong>Use a schema registry</strong> (Avro, Protobuf or JSON
+Schema) so events carry a schema ID and compatibility rules are enforced
+when schemas change.</li>
+<li><strong>Follow expand and contract</strong> (see the online schema
+migrations reading): add nullable columns, backfill, switch readers, and
+only then drop old columns. A renamed column looks to consumers like one
+column disappearing and another appearing.</li>
+<li><strong>Postgres doesn’t emit DDL.</strong> Connectors infer the new
+schema when they see a row in the new shape. MySQL connectors parse DDL
+from the binlog and keep schema history, which must be preserved; losing
+it can make a connector unable to decode old events.</li>
+<li><strong>Don’t expose raw tables carelessly.</strong> Once other
+teams consume your table’s change stream, its column names become a
+public API. Hyrum’s Law applies. This is the main argument for the
+outbox pattern (section 9).</li>
+</ul>
+<h2 id="delivery-guarantees">8. Delivery guarantees</h2>
+<p>Most CDC pipelines deliver <strong>at least once</strong>. The
+connector stores its log position (in Kafka Connect, as offsets)
+periodically. After a crash it resumes from the last stored position and
+re-emits some events. Snapshots can also re-emit rows that consumers
+already have.</p>
+<p>So consumers must be <strong>idempotent</strong>:</p>
+<ul>
+<li><strong>Upsert by primary key</strong> into the target (search
+index, cache, warehouse staging table). Applying the same event twice
+gives the same result.</li>
+<li><strong>Use the source position as a version.</strong> Store the LSN
+or a per-row version with each target document and ignore events older
+than what you have. Elasticsearch’s external versioning and conditional
+writes in most stores support this.</li>
+<li><strong>Treat deletes as tombstone upserts</strong> so redelivered
+deletes are harmless.</li>
+</ul>
+<p>Exactly-once processing is possible inside Kafka with transactional
+producers (Kafka Connect supports exactly-once source connectors since
+KIP-618), but the effect on external systems still depends on idempotent
+sinks. The exactly-once reading covers the general pattern.</p>
+<h2 id="the-outbox-pattern">9. The outbox pattern</h2>
+<p>Raw table CDC streams your internal schema. Often what other services
+want is a <strong>domain event</strong>: “OrderPlaced”, with a
+deliberate, versioned payload.</p>
+<p>The <strong>transactional outbox</strong> combines both. In the same
+database transaction that updates the <code>orders</code> table, the
+service inserts a row into an <code>outbox</code> table describing the
+event (aggregate type, aggregate ID, event type, payload). CDC reads
+only the outbox table and publishes each row to a topic chosen by
+aggregate type, keyed by aggregate ID. Debezium ships an outbox event
+router for this.</p>
+<p>You get atomicity (the event exists if and only if the business
+change committed), ordering per aggregate, no dual writes, and a clean
+public contract decoupled from your table layout. The outbox table can
+be cleaned up aggressively, because once the insert is in the log the
+row itself isn’t needed; some setups delete it in the same transaction,
+and Postgres can even emit messages straight into WAL with
+<code>pg_logical_emit_message</code> without a table.</p>
+<h2 id="what-cdc-is-used-for">10. What CDC is used for</h2>
+<ul>
+<li><strong>Search and cache maintenance:</strong> keep Elasticsearch,
+OpenSearch or a cache in sync, with invalidation driven by actual
+commits instead of application code paths that someone forgets to
+update.</li>
+<li><strong>Analytics:</strong> stream changes into a warehouse or
+lakehouse (Iceberg, Delta, Hudi tables support upserts) instead of
+nightly full dumps.</li>
+<li><strong>Microservice integration:</strong> publish domain events via
+the outbox.</li>
+<li><strong>Migrations:</strong> move data between databases or shards
+with a snapshot plus streaming changes, then cut over (as in the Stripe
+DocDB and Figma readings; DBLog lists schema migrations as a use case
+too).</li>
+<li><strong>Audit and history:</strong> record every change for
+compliance or debugging.</li>
+<li><strong>Derived views:</strong> materialize joins and aggregates in
+a stream processor or streaming database.</li>
+</ul>
+<p>LinkedIn’s Databus (described at SoCC 2012) was one of the first
+large-scale systems built this way, and Kafka itself grew out of
+LinkedIn’s wish to treat logs as a central integration point, as Jay
+Kreps described in “The Log” (2013).</p>
+<h2 id="operating-cdc">11. Operating CDC</h2>
+<p>The failure modes are predictable, so plan for them:</p>
+<ol type="1">
+<li><strong>Slot or retention trouble.</strong> In Postgres, set
+<code>max_slot_wal_keep_size</code>, consider
+<code>idle_replication_slot_timeout</code> on version 18, alert on slot
+lag, and delete unused slots. In MySQL, set binlog retention comfortably
+longer than your worst outage.</li>
+<li><strong>Re-snapshots will happen.</strong> After slot invalidation,
+a failover without slot sync, or a bug, you’ll need to snapshot again.
+Make that a routine, tested operation with incremental snapshots, not an
+emergency.</li>
+<li><strong>Failover.</strong> Know what happens to your connector when
+the database fails over: GTIDs in MySQL, failover slots in Postgres 17
+or your provider’s equivalent.</li>
+<li><strong>Large transactions and bulk updates.</strong> A migration
+that updates 50 million rows produces 50 million events. Batch big
+changes, warn downstream teams, or exclude tables during backfills.</li>
+<li><strong>Heartbeats.</strong> On a quiet database, a connector that
+only reads busy tables may not advance its slot while WAL from other
+activity piles up. Debezium’s heartbeat setting writes a periodic event
+so the position keeps moving.</li>
+<li><strong>End-to-end lag.</strong> Track lag from commit timestamp to
+consumer processing, not just connector lag.</li>
+<li><strong>Reconciliation.</strong> Periodically compare row counts or
+checksums between source and target. CDC bugs are silent.</li>
+<li><strong>Permissions and PII.</strong> CDC reads every column,
+including sensitive ones. Filter or mask columns at the connector and
+restrict topic access.</li>
+</ol>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>Dual writes and polling lose deletes, reorder updates and drift.
+Log-based CDC reads committed changes in commit order from the
+database’s own log.</li>
+<li>Postgres uses logical decoding with replication slots,
+<code>pgoutput</code> and publications; slots retain WAL, so set
+<code>max_slot_wal_keep_size</code> (default unlimited) and monitor lag.
+Postgres 18 adds <code>idle_replication_slot_timeout</code>; Postgres 17
+adds failover slots.</li>
+<li>MySQL CDC needs row-based binlogs, ideally full row images and
+GTIDs; retention is time-based, so a slow connector loses its place
+rather than filling the disk.</li>
+<li>Key events by primary key to keep per-row order in Kafka; never let
+a consumer see an older row version after a newer one.</li>
+<li>Snapshots are the hard part. DBLog’s watermark algorithm interleaves
+chunks with the live log, dropping chunk rows that changed between
+watermarks: no locks, no stalled log, pause and resume. Debezium’s
+incremental snapshots use the same idea.</li>
+<li>Delivery is at least once, so make consumers idempotent with upserts
+and source-position versions.</li>
+<li>Use the outbox pattern to publish deliberate domain events instead
+of leaking table schemas.</li>
+<li>Plan for re-snapshots, failovers, bulk updates, heartbeats, lag
+monitoring and reconciliation.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>Where does your system do dual writes today (database plus cache,
+search, queue or another service)? What happens if the process dies
+between the two writes?</li>
+<li>If you run Postgres with logical replication or CDC, is
+<code>max_slot_wal_keep_size</code> set? What would happen to the
+primary if the connector stopped for a weekend?</li>
+<li>Walk through DBLog’s algorithm for a row that is updated twice, once
+just before the low watermark and once between the watermarks. Which
+version does the consumer end up with, and why is it correct?</li>
+<li>Should other teams consume your raw table changes or outbox events?
+What would you have to promise about each?</li>
+<li>How would you detect that your search index has silently drifted
+from the database, and how would you repair one table without rebuilding
+everything?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Andreas Andreakis and Ioannis Papapanagiotou, “DBLog: A Watermark
+Based Change-Data-Capture Framework,” arXiv:2010.12597, 2020
+(requirements, algorithm, comparison table, production use).
+https://arxiv.org/abs/2010.12597</li>
+<li>PostgreSQL documentation: logical decoding, replication slots, and
+replication settings (<code>max_slot_wal_keep_size</code>,
+<code>idle_replication_slot_timeout</code>).
+https://www.postgresql.org/docs/18/runtime-config-replication.html</li>
+<li>EDB blog, “PostgreSQL 13: Don’t let slots kill your primary.”</li>
+<li>Debezium documentation: sending signals to a connector and
+incremental snapshots; the Postgres and MySQL connector guides; the
+outbox event router.
+https://debezium.io/documentation/reference/2.0/configuration/signalling.html</li>
+<li>MySQL Reference Manual: binary logging formats,
+<code>binlog_row_image</code>, GTIDs.</li>
+<li>Das et al., “All Aboard the Databus! LinkedIn’s Scalable Consistent
+Change Data Capture Platform,” SoCC 2012.</li>
+<li>Jay Kreps, “The Log: What every software engineer should know about
+real-time data’s unifying abstraction,” 2013.</li>
+<li>Martin Kleppmann, <em>Designing Data-Intensive Applications</em>,
+chapter 11; Chris Richardson, microservices.io transactional outbox
+pattern.</li>
+<li>Kafka KIP-618 (exactly-once source connectors).</li>
+<li>Earlier readings on this site: WAL and crash recovery, exactly-once
+delivery, Kafka internals, online schema migrations, Stripe DocDB, Figma
+Postgres sharding, stream processing, event sourcing and CQRS.</li>
+</ul>
+<p><em>Verification note: DBLog’s authors, requirements, watermark
+steps, ZooKeeper progress, supported databases, roughly 30 production
+services and comparison table; Postgres’s
+<code>max_slot_wal_keep_size</code> default and behaviour and
+<code>idle_replication_slot_timeout</code> default and checkpoint
+timing; and Debezium’s signaling table columns and incremental snapshot
+behaviour were checked against the cited pages today. The Postgres
+versions that introduced logical decoding (9.4),
+<code>max_slot_wal_keep_size</code> (13) and failover slots (17), MySQL
+binlog details, Debezium envelope fields, heartbeats and outbox router,
+KIP-618, <code>pg_logical_emit_message</code>, and the Databus paper
+details are from memory rather than re-checked today. The operations
+checklist is my synthesis.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/databases.html">Databases</a><a class="chip" href="/topics/messaging.html">Messaging</a><a class="chip" href="/topics/distributed-systems.html">Distributed Systems</a></div>
+          <div class="daynav"><a href="/reading/api-keys-machine-auth.html"><div class="kicker">← Older · Dec 30</div><div class="t">API keys and machine authentication, done properly</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
