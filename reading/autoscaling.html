@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Autoscaling: control loops, lag, and how it goes wrong · The Daily Commit</title>
+  <meta name="description" content="How autoscaling works and why it fails. Covers autoscaling as a feedback control loop, the lag between a spike and useful capacity, choosing signals (CPU, concurrency, queue depth, latency), the Kubernetes HPA formula, tolerance and stabilization, cluster autoscaling and Karpenter, warm pools and headroom, scheduled and predictive scaling (AWS&#x27;s 14-day history and 48-hour forecast), scaling stateful and queue workers, scale-in safety, Slack&#x27;s January 4 2021 outage where autoscaling and provisioning amplified a network problem, failure patterns, and a checklist.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>Autoscaling: control loops, lag, and how it goes wrong</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>16 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#autoscaling-is-a-control-loop">Autoscaling is a control
+loop</a><a href="#where-the-lag-comes-from">Where the lag comes from</a><a href="#choosing-what-to-scale-on">Choosing what to scale on</a><a href="#kubernetes-pods-then-nodes">Kubernetes: pods, then nodes</a><a href="#headroom-warm-pools-and-fast-starts">Headroom, warm pools and
+fast starts</a><a href="#scheduled-and-predictive-scaling">Scheduled and predictive
+scaling</a><a href="#stateful-services-workers-and-scaling-in">Stateful services,
+workers and scaling in</a><a href="#case-study-slack-january-4-2021">Case study: Slack, January
+4, 2021</a><a href="#failure-patterns-to-recognise">Failure patterns to
+recognise</a><a href="#a-checklist">A checklist</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 16 min left</div>
+      </nav>
+      <article class="article" data-slug="autoscaling" data-minutes="16">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/infrastructure.html">Infrastructure</a> · January 1, 2027 · 16 min</div>
+        <h1>Autoscaling: control loops, lag, and how it goes wrong</h1>
+        <p class="dek">How autoscaling works and why it fails. Covers autoscaling as a feedback control loop, the lag between a spike and useful capacity, choosing signals (CPU, concurrency, queue depth, latency), the Kubernetes HPA formula, tolerance and stabilization, cluster autoscaling and Karpenter, warm pools and headroom, scheduled and predictive scaling (AWS&#x27;s 14-day history and 48-hour forecast), scaling stateful and queue workers, scale-in safety, Slack&#x27;s January 4 2021 outage where autoscaling and provisioning amplified a network problem, failure patterns, and a checklist.</p>
+<p>Autoscaling promises that capacity follows demand automatically: add
+servers when traffic rises, remove them when it falls, pay only for what
+you use. It mostly delivers, and it also features in a surprising number
+of outage reports. On the first working Monday of 2021, Slack’s
+autoscaler first removed web servers because CPU looked low, then tried
+to add about 1,200 of them in fifteen minutes, overwhelming the service
+that configures new instances, while the real problem was an overloaded
+network gateway. The lesson isn’t that autoscaling is bad. It’s that an
+autoscaler is a <strong>feedback controller</strong> acting on noisy,
+delayed signals, with slow actuators, inside a system that can fail in
+ways the controller doesn’t understand. This reading covers how
+autoscalers work, where the delay comes from, which signals to scale on,
+Kubernetes’ pod and node autoscalers, predictive and scheduled scaling,
+the Slack outage in detail, and a checklist for autoscaling that helps
+instead of hurts.</p>
+<h2 id="autoscaling-is-a-control-loop">1. Autoscaling is a control
+loop</h2>
+<p>Every autoscaler runs the same loop:</p>
+<ol type="1">
+<li><strong>Measure</strong> a signal: CPU utilization, requests per
+second per instance, in-flight requests, queue depth, latency.</li>
+<li><strong>Compare</strong> it with a target: “keep CPU near 60%,”
+“keep 100 in-flight requests per pod,” “keep queue age under 30
+seconds.”</li>
+<li><strong>Decide</strong> a new capacity, subject to limits, step
+sizes and cooldowns.</li>
+<li><strong>Act</strong>: launch or terminate instances, pods or
+containers.</li>
+<li>Wait, then measure again.</li>
+</ol>
+<p>Control theory has a lot to say about loops like this. A controller
+that reacts too strongly <strong>oscillates</strong> (scale up,
+overshoot, scale down, undershoot). One that reacts too weakly
+<strong>lags</strong>. Delay between acting and seeing the effect makes
+both worse: if new capacity takes five minutes to show up in the metric,
+a naive controller keeps adding capacity for those five minutes. Real
+autoscalers handle this with <strong>tolerances</strong> (don’t act on
+small deviations), <strong>stabilization windows</strong> (don’t scale
+down on a momentary dip), <strong>cooldowns</strong> and <strong>warm-up
+periods</strong> (don’t count new instances until they’re useful), and
+limits on how fast capacity can change.</p>
+<p>Autoscaling also assumes that <strong>adding capacity relieves the
+bottleneck</strong>. That holds when the bottleneck is the thing you’re
+scaling: CPU on stateless web servers, workers draining a queue. It
+fails when the bottleneck is a shared dependency (a database, a network
+gateway, a third-party API). Adding clients then adds load to the real
+bottleneck and makes things worse.</p>
+<h2 id="where-the-lag-comes-from">2. Where the lag comes from</h2>
+<figure class="diagram"><svg viewBox="0 0 760 420" role="img" aria-label="Why autoscaling lags demand. Top: the chain between a demand spike and useful capacity: metrics are collected and aggregated, the autoscaler evaluates and decides, new machines or pods are provisioned, the process boots and warms caches and JIT, and the load balancer health check admits it. Each step adds delay, so reactive scaling always trails a fast spike. Bottom: a chart of demand over a day with a sharp morning ramp. Reactive capacity steps up behind the ramp, leaving a shaded shortfall; predictive or scheduled capacity is added before the ramp; headroom above normal demand absorbs what neither catches." font-size="13"><defs><marker id="as0101" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Why autoscaling always trails a spike</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">Every link between "load went up" and "new capacity serves traffic" adds delay. Headroom and prediction cover the gap.</text>
+<rect x="24" y="72" width="128" height="62" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="88.0" y="92" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">Metrics</text>
+<text x="88.0" y="109" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">collect, aggregate,</text>
+<text x="88.0" y="123" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">smooth</text>
+<line x1="152" y1="103" x2="165" y2="103" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#as0101)"></line>
+<rect x="166" y="72" width="128" height="62" rx="8" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="230.0" y="92" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">Decide</text>
+<text x="230.0" y="109" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">evaluate policy,</text>
+<text x="230.0" y="123" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">cooldowns</text>
+<line x1="294" y1="103" x2="307" y2="103" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#as0101)"></line>
+<rect x="308" y="72" width="128" height="62" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="372.0" y="92" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">Provision</text>
+<text x="372.0" y="109" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">API call, quota,</text>
+<text x="372.0" y="123" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">placement</text>
+<line x1="436" y1="103" x2="449" y2="103" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#as0101)"></line>
+<rect x="450" y="72" width="128" height="62" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="514.0" y="92" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">Boot + warm</text>
+<text x="514.0" y="109" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">image pull, start,</text>
+<text x="514.0" y="123" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">caches, JIT</text>
+<line x1="578" y1="103" x2="591" y2="103" stroke="var(--cds-chart-axis)" stroke-width="1.3" marker-end="url(#as0101)"></line>
+<rect x="592" y="72" width="128" height="62" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="656.0" y="92" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">Admit</text>
+<text x="656.0" y="109" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">health checks,</text>
+<text x="656.0" y="123" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">LB slow start</text>
+<text x="24" y="156" font-size="10.5" fill="var(--cds-text-secondary)">Seconds to many minutes end to end, depending on the platform. A step that depends on what is failing can stall the chain.</text>
+<line x1="60" y1="390" x2="730" y2="390" stroke="var(--cds-chart-axis)"></line>
+<line x1="60" y1="390" x2="60" y2="186" stroke="var(--cds-chart-axis)"></line>
+<text x="730" y="406" text-anchor="end" font-size="10" fill="var(--cds-text-secondary)">time of day</text>
+<text x="52" y="192" text-anchor="end" font-size="10" fill="var(--cds-text-secondary)">load</text>
+<polygon points="60.0,340.6 63.4,340.6 66.7,340.6 70.0,340.6 73.4,340.6 76.8,340.6 80.1,340.6 83.5,340.6 86.8,340.6 90.2,340.6 93.5,340.6 96.8,340.6 100.2,340.6 103.6,340.6 106.9,340.6 110.2,340.6 113.6,340.6 117.0,340.6 120.3,340.6 123.7,340.6 127.0,340.6 130.3,340.6 133.7,340.6 137.1,340.6 140.4,340.6 143.8,340.6 147.1,340.6 150.4,340.6 153.8,340.6 157.1,340.6 160.5,340.6 163.8,340.6 167.2,340.6 170.6,340.6 173.9,340.6 177.2,340.6 180.6,340.6 183.9,340.6 187.3,340.6 190.7,340.6 194.0,340.6 197.3,340.6 200.7,340.6 204.1,340.6 207.4,340.6 210.8,340.6 214.1,340.6 217.4,340.6 220.8,340.6 224.2,340.6 227.5,340.6 230.8,340.6 234.2,340.6 237.6,340.6 240.9,340.6 244.3,339.1 247.6,336.0 250.9,332.5 254.3,328.5 257.6,324.1 261.0,319.3 264.4,314.1 267.7,308.5 271.1,302.8 274.4,296.9 277.8,291.0 281.1,285.3 284.5,279.7 287.8,274.5 291.1,269.7 294.5,265.3 297.9,261.3 301.2,257.8 304.5,254.7 307.9,252.0 311.2,249.8 314.6,247.8 317.9,246.1 321.3,244.8 324.7,243.6 328.0,242.6 331.4,241.8 334.7,241.1 338.1,240.6 341.4,240.1 344.8,239.7 348.1,239.4 351.4,239.2 354.8,239.0 358.1,238.8 361.5,238.6 364.9,232.3 368.2,232.3 371.6,232.3 374.9,232.3 378.2,232.3 381.6,232.3 384.9,232.3 388.3,232.3 391.6,232.3 395.0,232.3 398.4,232.3 401.7,232.3 405.1,232.3 408.4,232.3 411.8,232.3 415.1,232.3 418.5,232.3 421.8,232.3 425.2,232.3 428.5,232.3 431.9,232.3 435.2,232.3 438.5,232.3 441.9,232.3 445.2,232.3 448.6,232.3 451.9,232.3 455.3,232.3 458.6,232.3 462.0,232.3 465.3,232.3 468.7,232.3 472.1,232.3 475.4,232.3 478.8,232.3 482.1,232.3 485.4,232.3 488.8,232.3 492.2,232.3 495.5,232.3 498.9,232.3 502.2,232.3 505.6,232.3 508.9,232.3 512.2,232.3 515.6,232.3 519.0,232.3 522.3,232.3 525.6,232.3 529.0,232.3 532.3,232.3 535.7,232.3 539.0,232.3 542.4,232.3 545.8,232.3 549.1,232.3 552.5,232.3 555.8,232.3 559.1,232.3 562.5,232.3 565.9,232.3 569.2,232.3 572.5,232.3 575.9,232.3 579.2,232.3 582.6,232.3 586.0,232.3 589.3,232.3 592.6,232.3 596.0,232.3 599.4,232.3 602.7,232.3 606.0,232.3 609.4,232.3 612.8,232.3 616.1,232.3 619.4,232.3 622.8,232.3 626.1,232.3 629.5,232.3 632.9,232.3 636.2,232.3 639.5,232.3 642.9,232.3 646.2,232.3 649.6,232.3 653.0,232.3 656.3,232.3 659.6,232.3 663.0,232.3 666.4,232.3 669.7,232.3 673.1,232.3 676.4,232.3 679.8,232.3 683.1,232.3 686.5,232.3 689.8,232.3 693.1,232.3 696.5,232.3 699.9,232.3 703.2,232.3 706.5,232.3 709.9,232.3 713.2,232.3 716.6,232.3 720.0,232.3 723.3,232.3 726.6,232.3 730.0,232.3 730.0,232.3 726.6,232.3 723.3,232.3 720.0,232.3 716.6,232.3 713.2,232.3 709.9,232.3 706.5,232.3 703.2,232.3 699.9,232.3 696.5,232.3 693.1,232.3 689.8,232.3 686.5,232.3 683.1,232.3 679.8,232.3 676.4,232.3 673.1,232.3 669.7,232.3 666.4,232.3 663.0,232.3 659.6,232.3 656.3,232.3 653.0,232.3 649.6,232.3 646.2,232.3 642.9,232.3 639.5,232.3 636.2,232.3 632.9,232.3 629.5,232.3 626.1,232.3 622.8,232.3 619.4,232.3 616.1,232.3 612.8,232.3 609.4,232.3 606.0,232.3 602.7,232.3 599.4,232.3 596.0,232.3 592.6,232.3 589.3,232.3 586.0,232.3 582.6,232.3 579.2,232.3 575.9,232.3 572.5,232.3 569.2,232.3 565.9,232.3 562.5,232.3 559.1,232.3 555.8,232.3 552.5,232.3 549.1,232.3 545.8,232.3 542.4,232.3 539.0,232.3 535.7,232.3 532.3,232.3 529.0,232.3 525.6,232.3 522.3,232.3 519.0,232.3 515.6,232.3 512.2,232.3 508.9,232.3 505.6,232.3 502.2,232.3 498.9,232.3 495.5,232.3 492.2,232.3 488.8,232.3 485.4,232.3 482.1,232.3 478.8,232.3 475.4,232.3 472.1,232.3 468.7,232.3 465.3,232.3 462.0,232.3 458.6,232.3 455.3,232.3 451.9,232.3 448.6,232.3 445.2,232.3 441.9,232.3 438.5,232.3 435.2,232.3 431.9,232.3 428.5,232.3 425.2,232.3 421.8,232.3 418.5,232.3 415.1,232.3 411.8,232.3 408.4,232.3 405.1,232.3 401.7,232.3 398.4,232.3 395.0,232.3 391.6,232.3 388.3,232.3 384.9,232.3 381.6,232.3 378.2,232.3 374.9,232.3 371.6,232.3 368.2,232.3 364.9,232.3 361.5,243.7 358.1,243.7 354.8,243.7 351.4,243.7 348.1,243.7 344.8,257.0 341.4,257.0 338.1,257.0 334.7,274.1 331.4,274.1 328.0,274.1 324.7,287.4 321.3,287.4 317.9,300.7 314.6,300.7 311.2,312.1 307.9,312.1 304.5,327.3 301.2,327.3 297.9,327.3 294.5,340.6 291.1,340.6 287.8,340.6 284.5,340.6 281.1,340.6 277.8,340.6 274.4,340.6 271.1,340.6 267.7,340.6 264.4,340.6 261.0,340.6 257.6,340.6 254.3,340.6 250.9,340.6 247.6,340.6 244.3,340.6 240.9,340.6 237.6,340.6 234.2,340.6 230.8,340.6 227.5,340.6 224.2,340.6 220.8,340.6 217.4,340.6 214.1,340.6 210.8,340.6 207.4,340.6 204.1,340.6 200.7,340.6 197.3,340.6 194.0,340.6 190.7,340.6 187.3,340.6 183.9,340.6 180.6,340.6 177.2,340.6 173.9,340.6 170.6,340.6 167.2,340.6 163.8,340.6 160.5,340.6 157.1,340.6 153.8,340.6 150.4,340.6 147.1,340.6 143.8,340.6 140.4,340.6 137.1,340.6 133.7,340.6 130.3,340.6 127.0,340.6 123.7,340.6 120.3,340.6 117.0,340.6 113.6,340.6 110.2,340.6 106.9,340.6 103.6,340.6 100.2,340.6 96.8,340.6 93.5,340.6 90.2,340.6 86.8,340.6 83.5,340.6 80.1,340.6 76.8,340.6 73.4,340.6 70.0,340.6 66.7,340.6 63.4,340.6 60.0,340.6" fill="var(--cds-chart-categorical-3)" fill-opacity="0.25"></polygon>
+<polyline points="60.0,347.9 63.4,347.9 66.7,347.9 70.0,347.9 73.4,347.9 76.8,347.9 80.1,347.9 83.5,347.9 86.8,347.9 90.2,347.9 93.5,347.9 96.8,347.9 100.2,347.9 103.6,347.8 106.9,347.8 110.2,347.8 113.6,347.8 117.0,347.8 120.3,347.7 123.7,347.7 127.0,347.7 130.3,347.6 133.7,347.6 137.1,347.5 140.4,347.4 143.8,347.3 147.1,347.2 150.4,347.0 153.8,346.8 157.1,346.6 160.5,346.3 163.8,345.9 167.2,345.5 170.6,345.0 173.9,344.4 177.2,343.6 180.6,342.7 183.9,341.6 187.3,340.3 190.7,338.8 194.0,336.9 197.3,334.7 200.7,332.2 204.1,329.2 207.4,325.7 210.8,321.8 214.1,317.4 217.4,312.4 220.8,307.0 224.2,301.1 227.5,294.9 230.8,288.5 234.2,281.9 237.6,275.4 240.9,268.9 244.3,262.7 247.6,256.9 250.9,251.4 254.3,246.5 257.6,242.1 261.0,238.1 264.4,234.7 267.7,231.7 271.1,229.1 274.4,226.9 277.8,225.1 281.1,223.5 284.5,222.2 287.8,221.1 291.1,220.2 294.5,219.5 297.9,218.8 301.2,218.3 304.5,217.9 307.9,217.6 311.2,217.3 314.6,217.0 317.9,216.8 321.3,216.7 324.7,216.6 328.0,216.4 331.4,216.4 334.7,216.3 338.1,216.2 341.4,216.2 344.8,216.1 348.1,216.1 351.4,216.1 354.8,216.1 358.1,216.0 361.5,216.0 364.9,216.0 368.2,216.0 371.6,216.0 374.9,216.0 378.2,216.0 381.6,216.0 384.9,216.0 388.3,216.0 391.6,216.0 395.0,216.0 398.4,216.0 401.7,216.0 405.1,216.0 408.4,216.0 411.8,216.0 415.1,216.0 418.5,216.0 421.8,216.0 425.2,216.0 428.5,216.0 431.9,216.0 435.2,216.0 438.5,216.0 441.9,216.0 445.2,216.0 448.6,216.0 451.9,216.0 455.3,216.0 458.6,216.0 462.0,216.0 465.3,216.0 468.7,216.0 472.1,216.0 475.4,216.0 478.8,216.0 482.1,216.0 485.4,216.0 488.8,216.0 492.2,216.0 495.5,216.0 498.9,216.0 502.2,216.0 505.6,216.0 508.9,216.0 512.2,216.0 515.6,216.0 519.0,216.0 522.3,216.0 525.6,216.0 529.0,216.1 532.3,216.2 535.7,216.3 539.0,216.4 542.4,216.5 545.8,216.6 549.1,216.6 552.5,216.7 555.8,216.8 559.1,216.9 562.5,217.0 565.9,217.1 569.2,217.2 572.5,217.2 575.9,217.3 579.2,217.4 582.6,217.5 586.0,217.6 589.3,217.7 592.6,217.7 596.0,217.8 599.4,217.9 602.7,218.0 606.0,218.1 609.4,218.2 612.8,218.3 616.1,218.3 619.4,218.4 622.8,218.5 626.1,218.6 629.5,218.7 632.9,218.8 636.2,218.9 639.5,218.9 642.9,219.0 646.2,219.1 649.6,219.2 653.0,219.3 656.3,219.4 659.6,219.4 663.0,219.5 666.4,219.6 669.7,219.7 673.1,219.8 676.4,219.9 679.8,220.0 683.1,220.0 686.5,220.1 689.8,220.2 693.1,220.2 696.5,220.2 699.9,220.2 703.2,220.2 706.5,220.2 709.9,220.2 713.2,220.2 716.6,220.2 720.0,220.2 723.3,220.2 726.6,220.2 730.0,220.2" fill="none" stroke="var(--cds-chart-categorical-1)" stroke-width="2" stroke-dasharray="6 4"></polyline>
+<path d="M60.0,340.6 H63.4 V340.6 H66.7 V340.6 H70.0 V340.6 H73.4 V340.6 H76.8 V340.6 H80.1 V340.6 H83.5 V340.6 H86.8 V340.6 H90.2 V340.6 H93.5 V340.6 H96.8 V340.6 H100.2 V340.6 H103.6 V340.6 H106.9 V340.6 H110.2 V340.6 H113.6 V340.6 H117.0 V340.6 H120.3 V340.6 H123.7 V340.6 H127.0 V340.6 H130.3 V340.6 H133.7 V340.6 H137.1 V340.6 H140.4 V340.6 H143.8 V340.6 H147.1 V340.6 H150.4 V340.6 H153.8 V340.6 H157.1 V340.6 H160.5 V340.6 H163.8 V340.6 H167.2 V340.6 H170.6 V340.6 H173.9 V340.6 H177.2 V340.6 H180.6 V340.6 H183.9 V340.6 H187.3 V340.6 H190.7 V340.6 H194.0 V340.6 H197.3 V340.6 H200.7 V340.6 H204.1 V340.6 H207.4 V340.6 H210.8 V340.6 H214.1 V340.6 H217.4 V340.6 H220.8 V340.6 H224.2 V340.6 H227.5 V340.6 H230.8 V340.6 H234.2 V340.6 H237.6 V340.6 H240.9 V340.6 H244.3 V340.6 H247.6 V340.6 H250.9 V340.6 H254.3 V340.6 H257.6 V340.6 H261.0 V340.6 H264.4 V340.6 H267.7 V340.6 H271.1 V340.6 H274.4 V340.6 H277.8 V340.6 H281.1 V340.6 H284.5 V340.6 H287.8 V340.6 H291.1 V340.6 H294.5 V340.6 H297.9 V327.3 H301.2 V327.3 H304.5 V327.3 H307.9 V312.1 H311.2 V312.1 H314.6 V300.7 H317.9 V300.7 H321.3 V287.4 H324.7 V287.4 H328.0 V274.1 H331.4 V274.1 H334.7 V274.1 H338.1 V257.0 H341.4 V257.0 H344.8 V257.0 H348.1 V243.7 H351.4 V243.7 H354.8 V243.7 H358.1 V243.7 H361.5 V243.7 H364.9 V232.3 H368.2 V232.3 H371.6 V232.3 H374.9 V232.3 H378.2 V232.3 H381.6 V232.3 H384.9 V232.3 H388.3 V232.3 H391.6 V232.3 H395.0 V232.3 H398.4 V232.3 H401.7 V232.3 H405.1 V232.3 H408.4 V232.3 H411.8 V232.3 H415.1 V232.3 H418.5 V232.3 H421.8 V232.3 H425.2 V232.3 H428.5 V232.3 H431.9 V232.3 H435.2 V232.3 H438.5 V232.3 H441.9 V232.3 H445.2 V232.3 H448.6 V232.3 H451.9 V232.3 H455.3 V232.3 H458.6 V232.3 H462.0 V232.3 H465.3 V232.3 H468.7 V232.3 H472.1 V232.3 H475.4 V232.3 H478.8 V232.3 H482.1 V232.3 H485.4 V232.3 H488.8 V232.3 H492.2 V232.3 H495.5 V232.3 H498.9 V232.3 H502.2 V232.3 H505.6 V232.3 H508.9 V232.3 H512.2 V232.3 H515.6 V232.3 H519.0 V232.3 H522.3 V232.3 H525.6 V232.3 H529.0 V232.3 H532.3 V232.3 H535.7 V232.3 H539.0 V232.3 H542.4 V232.3 H545.8 V232.3 H549.1 V232.3 H552.5 V232.3 H555.8 V232.3 H559.1 V232.3 H562.5 V232.3 H565.9 V232.3 H569.2 V232.3 H572.5 V232.3 H575.9 V232.3 H579.2 V232.3 H582.6 V232.3 H586.0 V232.3 H589.3 V232.3 H592.6 V232.3 H596.0 V232.3 H599.4 V232.3 H602.7 V232.3 H606.0 V232.3 H609.4 V232.3 H612.8 V232.3 H616.1 V232.3 H619.4 V232.3 H622.8 V232.3 H626.1 V232.3 H629.5 V232.3 H632.9 V232.3 H636.2 V232.3 H639.5 V232.3 H642.9 V232.3 H646.2 V232.3 H649.6 V232.3 H653.0 V232.3 H656.3 V232.3 H659.6 V232.3 H663.0 V232.3 H666.4 V232.3 H669.7 V232.3 H673.1 V232.3 H676.4 V232.3 H679.8 V232.3 H683.1 V232.3 H686.5 V232.3 H689.8 V232.3 H693.1 V232.3 H696.5 V232.3 H699.9 V232.3 H703.2 V232.3 H706.5 V232.3 H709.9 V232.3 H713.2 V232.3 H716.6 V232.3 H720.0 V232.3 H723.3 V232.3 H726.6 V232.3 H730.0 V232.3" fill="none" stroke="var(--cds-chart-categorical-4)" stroke-width="2"></path>
+<polyline points="60.0,355.8 63.4,355.8 66.7,355.8 70.0,355.8 73.4,355.8 76.8,355.8 80.1,355.8 83.5,355.8 86.8,355.8 90.2,355.8 93.5,355.8 96.8,355.8 100.2,355.8 103.6,355.8 106.9,355.8 110.2,355.8 113.6,355.8 117.0,355.8 120.3,355.8 123.7,355.8 127.0,355.8 130.3,355.8 133.7,355.8 137.1,355.8 140.4,355.8 143.8,355.8 147.1,355.7 150.4,355.7 153.8,355.7 157.1,355.7 160.5,355.7 163.8,355.6 167.2,355.6 170.6,355.6 173.9,355.5 177.2,355.4 180.6,355.4 183.9,355.3 187.3,355.2 190.7,355.0 194.0,354.8 197.3,354.6 200.7,354.4 204.1,354.1 207.4,353.7 210.8,353.2 214.1,352.7 217.4,352.0 220.8,351.2 224.2,350.2 227.5,349.0 230.8,347.7 234.2,346.0 237.6,344.0 240.9,341.8 244.3,339.1 247.6,336.0 250.9,332.5 254.3,328.5 257.6,324.1 261.0,319.3 264.4,314.1 267.7,308.5 271.1,302.8 274.4,296.9 277.8,291.0 281.1,285.3 284.5,279.7 287.8,274.5 291.1,269.7 294.5,265.3 297.9,261.3 301.2,257.8 304.5,254.7 307.9,252.0 311.2,249.8 314.6,247.8 317.9,246.1 321.3,244.8 324.7,243.6 328.0,242.6 331.4,241.8 334.7,241.1 338.1,240.6 341.4,240.1 344.8,239.7 348.1,239.4 351.4,239.2 354.8,239.0 358.1,238.8 361.5,238.6 364.9,238.5 368.2,238.4 371.6,238.4 374.9,238.3 378.2,238.2 381.6,238.2 384.9,238.2 388.3,238.1 391.6,238.1 395.0,238.1 398.4,238.1 401.7,238.1 405.1,238.0 408.4,238.0 411.8,238.0 415.1,238.0 418.5,238.0 421.8,238.0 425.2,238.0 428.5,238.0 431.9,238.0 435.2,238.0 438.5,238.0 441.9,238.0 445.2,238.0 448.6,238.0 451.9,238.0 455.3,238.0 458.6,238.0 462.0,238.0 465.3,238.0 468.7,238.0 472.1,238.0 475.4,238.0 478.8,238.0 482.1,238.0 485.4,238.0 488.8,238.0 492.2,238.0 495.5,238.0 498.9,238.0 502.2,238.0 505.6,238.0 508.9,238.0 512.2,238.0 515.6,238.0 519.0,238.0 522.3,238.0 525.6,238.0 529.0,238.0 532.3,238.0 535.7,238.0 539.0,238.0 542.4,238.0 545.8,238.0 549.1,238.0 552.5,238.0 555.8,238.0 559.1,238.0 562.5,238.0 565.9,238.1 569.2,238.2 572.5,238.2 575.9,238.3 579.2,238.4 582.6,238.5 586.0,238.5 589.3,238.6 592.6,238.7 596.0,238.8 599.4,238.8 602.7,238.9 606.0,239.0 609.4,239.1 612.8,239.1 616.1,239.2 619.4,239.3 622.8,239.4 626.1,239.4 629.5,239.5 632.9,239.6 636.2,239.7 639.5,239.7 642.9,239.8 646.2,239.9 649.6,240.0 653.0,240.1 656.3,240.1 659.6,240.2 663.0,240.3 666.4,240.4 669.7,240.4 673.1,240.5 676.4,240.6 679.8,240.7 683.1,240.7 686.5,240.8 689.8,240.9 693.1,241.0 696.5,241.0 699.9,241.1 703.2,241.2 706.5,241.3 709.9,241.3 713.2,241.4 716.6,241.5 720.0,241.6 723.3,241.6 726.6,241.7 730.0,241.8" fill="none" stroke="var(--cds-chart-categorical-2)" stroke-width="2.4"></polyline>
+<line x1="400" y1="300" x2="424" y2="300" stroke="var(--cds-chart-categorical-2)" stroke-width="2" ></line>
+<text x="430" y="304" font-size="10.5" fill="var(--cds-text-primary)">demand</text>
+<line x1="400" y1="316" x2="424" y2="316" stroke="var(--cds-chart-categorical-4)" stroke-width="2" ></line>
+<text x="430" y="320" font-size="10.5" fill="var(--cds-text-primary)">reactive capacity (steps after the metric moves)</text>
+<line x1="400" y1="332" x2="424" y2="332" stroke="var(--cds-chart-categorical-1)" stroke-width="2" stroke-dasharray="6 4"></line>
+<text x="430" y="336" font-size="10.5" fill="var(--cds-text-primary)">predictive / scheduled capacity (added ahead)</text>
+<rect x="400" y="342" width="24" height="10" fill="var(--cds-chart-categorical-3)" fill-opacity="0.25"></rect>
+<text x="430" y="351" font-size="10.5" fill="var(--cds-text-primary)">shortfall: queueing, latency, errors </text>
+</svg></figure>
+<p>Between “load went up” and “new capacity is serving traffic” sit
+several delays:</p>
+<ul>
+<li><strong>Metric pipeline.</strong> Metrics are scraped or pushed,
+aggregated and often averaged over a window. Cloud monitoring commonly
+works at one-minute resolution; Kubernetes’ metrics-server refreshes
+resource metrics at intervals of tens of seconds.</li>
+<li><strong>Decision.</strong> The autoscaler evaluates on a period (the
+Kubernetes HPA’s default sync period is 15 seconds) and may require
+several consecutive breaches before acting.</li>
+<li><strong>Provisioning.</strong> A cloud API call, placement, possibly
+a quota check. Pods may wait for a node; nodes take minutes to boot and
+join a cluster.</li>
+<li><strong>Start-up and warm-up.</strong> Pulling a container image,
+starting the runtime, loading configuration, opening connection pools,
+warming caches, and for JVM services JIT compilation. A new instance is
+often slower than old ones for its first minutes.</li>
+<li><strong>Admission.</strong> Readiness and health checks must pass,
+and load balancers may ramp traffic up slowly (slow start, covered in
+the load balancing reading).</li>
+</ul>
+<p>End to end, this ranges from seconds (adding a pod to a node with
+room) to many minutes (a new VM with a large image and a cold cache).
+For traffic that doubles in a minute, reactive autoscaling alone can’t
+keep up. Something else must absorb the gap: <strong>headroom</strong>
+(running below full utilization), <strong>buffers</strong> (queues),
+<strong>load shedding</strong>, or <strong>prediction</strong>.</p>
+<h2 id="choosing-what-to-scale-on">3. Choosing what to scale on</h2>
+<p>The signal matters more than the algorithm.</p>
+<ul>
+<li><strong>CPU utilization.</strong> The default everywhere, and fine
+for CPU-bound stateless services. It misleads when work is I/O-bound: a
+service waiting on a slow database has <em>low</em> CPU while it’s
+drowning. Slack’s outage turned on exactly this.</li>
+<li><strong>Requests per second per instance.</strong> Good when cost
+per request is stable and you’ve load-tested to know capacity per
+instance. AWS target tracking supports this directly with load balancer
+request counts.</li>
+<li><strong>Concurrency (in-flight requests or busy workers).</strong>
+Little’s law says concurrency equals throughput times latency, so
+concurrency rises both when traffic rises and when latency rises. That
+makes it a sensitive signal for saturation, and it’s what Knative and
+many serverless platforms scale on. But it also rises when a
+<em>dependency</em> slows down, which can trigger scale-up that doesn’t
+help (section 8).</li>
+<li><strong>Queue depth or age.</strong> For workers, scale on the
+backlog per worker or the age of the oldest message (see the job queues
+reading). KEDA (Kubernetes Event-Driven Autoscaling) scales on Kafka
+lag, SQS depth and dozens of other sources, including scaling to
+zero.</li>
+<li><strong>Latency.</strong> The signal users feel, but a poor direct
+scaling input, because latency can rise for reasons more capacity won’t
+fix.</li>
+<li><strong>Custom business metrics:</strong> active sessions,
+concurrent streams, players per game server.</li>
+</ul>
+<p>Good practice: scale on a <strong>leading, capacity-relevant</strong>
+signal (requests, concurrency, queue backlog), use CPU as a backstop,
+and <strong>never scale in on a single signal</strong> that can drop for
+the wrong reasons. Whatever you choose, load-test to find the value at
+which an instance actually saturates, and set targets comfortably below
+it.</p>
+<h2 id="kubernetes-pods-then-nodes">4. Kubernetes: pods, then nodes</h2>
+<p>Kubernetes splits autoscaling into layers.</p>
+<p><strong>Horizontal Pod Autoscaler (HPA).</strong> The core formula,
+from the Kubernetes documentation:</p>
+<p><code>desiredReplicas = ceil(currentReplicas × currentMetricValue / desiredMetricValue)</code></p>
+<p>If 10 pods average 90% CPU against a 60% target, the HPA wants
+<code>ceil(10 × 90/60) = 15</code>. Details that matter:</p>
+<ul>
+<li><strong>Tolerance:</strong> by default, no action if the ratio is
+within 0.1 of 1.0 (configurable), to avoid flapping.</li>
+<li><strong>Sync period:</strong> 15 seconds by default.</li>
+<li><strong>Unready and starting pods:</strong> for CPU, pods that
+aren’t ready yet, or whose latest metric predates readiness, are set
+aside (an initial readiness delay of 30 seconds by default), so start-up
+CPU spikes don’t trigger more scaling. Pods with missing metrics are
+treated conservatively: assumed to be at 100% of target when scaling
+down and 0% when scaling up, damping the decision.</li>
+<li><strong>Multiple metrics:</strong> the HPA computes a desired count
+for each and takes the largest.</li>
+<li><strong><code>behavior</code>:</strong> the
+<code>autoscaling/v2</code> API lets you set scale-up and scale-down
+policies separately (for example, “add at most 100% or 4 pods per 15
+seconds,” “remove at most 10% per minute”) and stabilization windows.
+Scale-down uses a five-minute stabilization window by default: the HPA
+picks the highest recommendation from the last five minutes, so a brief
+dip doesn’t remove pods.</li>
+</ul>
+<p><strong>Vertical Pod Autoscaler (VPA)</strong> adjusts CPU and memory
+requests based on observed usage. It’s useful for right-sizing, but
+historically required restarting pods to apply changes (in-place
+resizing is arriving in newer Kubernetes versions). Don’t let VPA and
+HPA both act on CPU for the same workload.</p>
+<p><strong>Node autoscaling.</strong> More pods need somewhere to run.
+The <strong>Cluster Autoscaler</strong> adds nodes when pods are
+unschedulable and removes underused nodes whose pods can move elsewhere,
+working through node groups (cloud autoscaling groups).
+<strong>Karpenter</strong> (started at AWS, now a Kubernetes SIG
+project) skips node groups and launches right-sized instances directly
+for pending pods, and consolidates workloads onto fewer or cheaper
+nodes. Either way, node scaling is the slow layer, so pod scaling that
+depends on new nodes inherits minutes of delay.</p>
+<p><strong>Overprovisioning trick.</strong> Run low-priority
+“placeholder” pods that reserve spare capacity. When real pods need
+room, the scheduler evicts the placeholders immediately, real pods start
+in seconds, and the evicted placeholders become pending and trigger node
+scale-up in the background. It’s headroom you can size explicitly.</p>
+<h2 id="headroom-warm-pools-and-fast-starts">5. Headroom, warm pools and
+fast starts</h2>
+<p>Because reactive scaling lags, every reliable setup keeps some
+headroom:</p>
+<ul>
+<li><strong>Target utilization below saturation.</strong> If an instance
+saturates at 80% CPU, target 50–60%. The gap absorbs spikes while new
+capacity arrives. The right gap depends on how fast your traffic can
+rise compared with how fast you can add capacity.</li>
+<li><strong>Minimum capacity.</strong> Set minimums to survive the loss
+of an availability zone at peak (N+1 across zones), not just the
+quietest hour.</li>
+<li><strong>Warm pools.</strong> AWS EC2 Auto Scaling warm pools keep
+pre-initialized instances stopped or running, so scale-out skips most of
+the boot. Similar ideas exist elsewhere: pre-pulled images, pre-warmed
+Lambda (provisioned concurrency), standby pods.</li>
+<li><strong>Faster starts.</strong> Smaller images, lazy-loaded or
+pre-pulled image layers, snapshotting runtimes (AWS Lambda SnapStart,
+CRaC for the JVM), ahead-of-time compilation, and readiness checks that
+reflect real readiness.</li>
+<li><strong>Shed load gracefully.</strong> When capacity can’t catch up,
+reject some work quickly (429 or 503 with Retry-After) rather than
+letting every request time out. The resilience patterns reading covers
+load shedding and adaptive concurrency limits.</li>
+</ul>
+<h2 id="scheduled-and-predictive-scaling">6. Scheduled and predictive
+scaling</h2>
+<p>Much traffic is predictable: daily cycles, weekday peaks, the top of
+the hour, a marketing email at 9:00, a sports event, the first Monday
+after the holidays.</p>
+<p><strong>Scheduled scaling</strong> raises minimum capacity at known
+times (“at 08:45 on weekdays, min 40”). It’s crude but effective, and
+it’s what you want before a launch or a known event.</p>
+<p><strong>Predictive scaling</strong> learns the pattern. Netflix
+described <strong>Scryer</strong> in 2013, a predictive autoscaler that
+forecast demand from historical patterns and scaled ahead of it,
+combined with reactive scaling for surprises. AWS EC2 Auto Scaling’s
+predictive scaling, per its documentation:</p>
+<ul>
+<li>needs at least <strong>24 hours</strong> of history and analyzes up
+to the past <strong>14 days</strong>;</li>
+<li>produces an hourly forecast for the next <strong>48 hours</strong>,
+refreshed every <strong>6 hours</strong>;</li>
+<li>starts in <strong>forecast-only</strong> mode so you can compare
+forecasts with reality before letting it act;</li>
+<li>can launch capacity ahead of each hour with a scheduling
+buffer;</li>
+<li><strong>doesn’t scale in</strong>, so it should be combined with
+dynamic (target tracking) policies; when several policies are active,
+the group uses the <strong>maximum</strong> of their desired
+capacities.</li>
+</ul>
+<p>Prediction handles the regular shape; reactive scaling handles
+surprises; headroom handles the gap between them. Prediction also has a
+blind spot: anything that didn’t happen in the training window, such as
+the first day back after a holiday, when Slack’s traffic pattern and
+cold client caches produced an unusual surge.</p>
+<h2 id="stateful-services-workers-and-scaling-in">7. Stateful services,
+workers and scaling in</h2>
+<p><strong>Stateless web tiers</strong> are the easy case. Other
+workloads need care:</p>
+<ul>
+<li><strong>Queue workers</strong> scale on backlog and can usually
+tolerate lag, since the queue is the buffer. Cap maximum workers to
+protect downstream databases.</li>
+<li><strong>Stateful services</strong> (databases, caches, Kafka
+brokers) scale slowly because adding a node means moving data, and
+moving data consumes the very resources under pressure. Scale them ahead
+of need, deliberately, not reactively. Autoscaling a cache cluster
+during a spike can cause a wave of misses that lands on the
+database.</li>
+<li><strong>Long-lived connections</strong> (WebSockets, gRPC streams)
+don’t rebalance when instances are added. New capacity sits idle while
+old instances stay hot, unless clients reconnect periodically or the
+server sheds connections (see the realtime WebSockets reading).</li>
+<li><strong>Connection limits downstream.</strong> Every new app
+instance opens database connections. Scaling the web tier from 50 to 500
+instances can exhaust database connections even if queries are cheap
+(see the connection pooling reading).</li>
+</ul>
+<p><strong>Scaling in safely</strong> is its own discipline:</p>
+<ul>
+<li>Drain before terminating: stop accepting new work, finish in-flight
+requests, deregister from load balancers, respect termination grace
+periods and lifecycle hooks.</li>
+<li>Scale in slowly and conservatively (stabilization windows, small
+steps). Scaling out too much costs money; scaling in too much costs
+availability.</li>
+<li>Protect instances doing long work (scale-in protection, pod
+disruption budgets).</li>
+<li>Never scale in when the signal might be lying, for example when CPU
+drops because requests are stuck waiting on a dependency.</li>
+</ul>
+<h2 id="case-study-slack-january-4-2021">8. Case study: Slack, January
+4, 2021</h2>
+<p>Slack’s engineering post-mortem is one of the clearest accounts of
+autoscaling interacting with a failure it couldn’t see. All times are
+Pacific, from Slack’s write-up.</p>
+<p><strong>Background.</strong> Slack’s traffic was low over the
+holidays. On the first working Monday, traffic rose sharply, and client
+caches were cold, so clients made more requests than usual as they
+started up. Slack’s own serving systems scaled, but traffic between VPCs
+passed through <strong>AWS Transit Gateways (TGWs)</strong>, and one
+became overloaded and began dropping packets. The TGWs didn’t scale up
+fast enough for the surge.</p>
+<p><strong>What the autoscaler saw.</strong> Slack’s web tier scaled on
+two signals: <strong>CPU utilization</strong> and <strong>Apache worker
+thread utilization</strong>. Packet loss made calls from the web tier to
+its backends much slower. Threads spent longer waiting, so:</p>
+<ul>
+<li>CPU utilization <strong>dropped</strong>, and the autoscaler
+<strong>scaled the web tier in</strong>, removing servers (engineers’
+SSH sessions were cut as their instances were deprovisioned).
+Downscaling was then disabled.</li>
+<li>Thread utilization <strong>rose</strong> as requests piled up
+waiting, and the autoscaler triggered a huge <strong>scale-out</strong>:
+between 7:01 and 7:15 it tried to add <strong>1,200 servers</strong> to
+the web tier.</li>
+</ul>
+<p><strong>The provisioning bottleneck.</strong> New instances are
+configured by an internal provision-service, which was degraded by the
+same network problems. It then hit the Linux <strong>open files
+limit</strong> and an <strong>AWS quota limit</strong>. Many new
+instances were left partly provisioned and not serving, and these broken
+instances counted against the autoscaling groups’ size limits, so the
+groups were “full” of instances that didn’t help.</p>
+<p><strong>Timeline highlights.</strong> At 6:57, 99% of messages were
+sending successfully, against a normal rate above 99.999%. At 7:00, a
+scheduled mini-peak combined with the network degradation saturated the
+web tier and Slack became unavailable. Dashboards and alerting were also
+unavailable, because they sat on the far side of the same network path.
+Provision-service was working again at around 8:15. By 9:15 enough
+healthy hosts were serving for Slack to be degraded rather than down,
+helped by load balancer panic mode, retries and circuit breaking. AWS
+manually increased TGW capacity across all availability zones, and by
+10:40 network, error rates and latency were back to normal.</p>
+<p><strong>Action items</strong> included AWS reviewing TGW scaling for
+large packet-per-second increases, Slack requesting preemptive TGW
+upscaling before future holidays, moving dashboards and alerting into
+the same VPC as their databases to remove the TGW dependency, regularly
+load testing provision-service, and re-evaluating health checking and
+autoscaling configuration so it can’t overload provision-service.</p>
+<p><strong>Lessons for autoscaling:</strong></p>
+<ol type="1">
+<li><strong>The bottleneck wasn’t the thing being scaled.</strong> More
+web servers couldn’t fix packet loss in a gateway; they added load to
+every shared dependency, including the provisioning system.</li>
+<li><strong>Signals pointed in opposite directions for the same
+reason.</strong> CPU fell and threads rose because of waiting. Scaling
+in on CPU during a dependency failure removed capacity exactly when it
+was needed.</li>
+<li><strong>The actuator had its own capacity limit.</strong>
+Autoscaling assumes provisioning is reliable and unlimited.
+Provision-service had never been tested at that rate, and its failure
+turned into broken instances occupying group capacity.</li>
+<li><strong>Cloud infrastructure scales too, and it lags too.</strong>
+Managed gateways and load balancers autoscale internally, and a sudden
+surge can outrun them. For known events, ask the provider to pre-scale
+(AWS offers pre-warming for some services).</li>
+<li><strong>Observability must not share the failure domain.</strong>
+Losing dashboards during the incident slowed diagnosis.</li>
+</ol>
+<h2 id="failure-patterns-to-recognise">9. Failure patterns to
+recognise</h2>
+<ul>
+<li><strong>Scaling in on a lying signal:</strong> CPU drops because
+work is blocked, not because demand fell.</li>
+<li><strong>Scaling out into a dependency failure:</strong> more
+instances mean more connections, retries and load on an already
+struggling database or API (a retry storm with more clients). Cap
+maximum capacity and scale rate; use circuit breakers.</li>
+<li><strong>Health-check replacement loops:</strong> instances fail
+health checks because a dependency is down, get replaced, and
+replacements fail too, churning capacity and hammering provisioning.
+Health checks should reflect the instance’s own health; load balancer
+<strong>panic thresholds</strong> (route to all hosts when too many look
+unhealthy) help, as they did for Slack.</li>
+<li><strong>Thundering herd on scale-out:</strong> every new instance
+warms its cache from the database at once, or every pod pulls a large
+image from one registry.</li>
+<li><strong>Flapping:</strong> oscillation from tight thresholds, short
+windows and slow warm-up. Fix with tolerance, stabilization and proper
+warm-up accounting.</li>
+<li><strong>Hitting invisible limits:</strong> account quotas, IP
+addresses in a subnet, instance type capacity in a zone, API rate limits
+on the cloud control plane, open files on an internal service. Know your
+limits and alert before reaching them.</li>
+<li><strong>Max capacity as a silent ceiling:</strong> the autoscaler
+quietly stops at max while latency rises. Alert when a group is at
+max.</li>
+<li><strong>Cold-start spikes in serverless:</strong> scaling from zero
+adds latency for the first requests; keep a minimum or use provisioned
+concurrency for latency-sensitive paths.</li>
+</ul>
+<h2 id="a-checklist">10. A checklist</h2>
+<ol type="1">
+<li>Load-test to know the saturation point per instance, then set
+targets with headroom for your fastest realistic ramp.</li>
+<li>Scale on a capacity-relevant signal (requests, concurrency, backlog)
+with CPU as a backstop; don’t scale in on a signal that drops when
+dependencies are slow.</li>
+<li>Scale out fast and in slowly: stabilization windows, step limits,
+drain on termination.</li>
+<li>Measure your end-to-end scale-up time (metric to serving) and reduce
+it: smaller images, warm pools, placeholder pods, fast readiness.</li>
+<li>Use scheduled scaling for known events and predictive scaling for
+regular cycles; keep reactive scaling for surprises.</li>
+<li>Set maximums that protect downstream dependencies, and alert when at
+max.</li>
+<li>Treat provisioning systems, quotas and cloud control planes as
+dependencies with capacity limits; load-test them at the rates your
+autoscaler might request.</li>
+<li>Keep health checks local, and configure panic thresholds so
+dependency failures don’t cause mass replacement.</li>
+<li>Pre-scale managed infrastructure (gateways, load balancers,
+databases) before big known events.</li>
+<li>Keep monitoring and alerting outside the failure domains it
+watches.</li>
+</ol>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>An autoscaler is a feedback controller with delayed signals and slow
+actuators; tolerance, stabilization, warm-up and rate limits keep it
+stable.</li>
+<li>Scaling only helps when the bottleneck is what you scale. Adding
+clients to a failing shared dependency makes things worse.</li>
+<li>End-to-end scale-up takes seconds to many minutes; headroom,
+buffers, load shedding and prediction cover the gap.</li>
+<li>CPU lies for I/O-bound work. Prefer requests, concurrency or
+backlog, and be especially careful what you scale in on.</li>
+<li>Kubernetes HPA uses <code>ceil(current × metric/target)</code> with
+a 0.1 tolerance, a 15-second sync and a five-minute scale-down
+stabilization window by default; node scaling (Cluster Autoscaler,
+Karpenter) is the slow layer.</li>
+<li>Predictive scaling (Netflix Scryer; AWS with 14 days of history and
+48-hour forecasts) handles regular patterns but not first-time
+events.</li>
+<li>Slack’s January 2021 outage showed autoscaling scaling in on low
+CPU, then requesting 1,200 servers, overwhelming provisioning, while the
+real fault was an overloaded Transit Gateway.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>What does your main service autoscale on? Describe a failure in
+which that signal would move in the wrong direction.</li>
+<li>How long does it take, end to end, from a traffic spike to a new
+instance serving requests in your system? Which step dominates?</li>
+<li>If your autoscaler asked for ten times normal capacity in fifteen
+minutes, which limit would you hit first: quota, provisioning, subnet
+IPs, image registry, database connections?</li>
+<li>Which of your traffic peaks are predictable enough for scheduled or
+predictive scaling, and which are not?</li>
+<li>In the Slack incident, what single change would have reduced the
+impact most, and why?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Slack Engineering, “Slack’s Outage on January 4th 2021” (timeline,
+TGW root cause, CPU and thread signals, 1,200 servers, provision-service
+limits, action items).
+https://slack.engineering/slacks-outage-on-january-4th-2021/</li>
+<li>Lorin Hochstein, “Slack’s Jan 2021 outage: a tale of saturation,”
+Surfing Complexity blog, 2021.</li>
+<li>Kubernetes documentation, “Horizontal Pod Autoscaling” (algorithm,
+tolerance, sync period, readiness handling, behavior).
+https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/</li>
+<li>AWS documentation, “How predictive scaling works,” Amazon EC2 Auto
+Scaling User Guide.
+https://docs.aws.amazon.com/autoscaling/ec2/userguide/predictive-scaling-policy-overview.html</li>
+<li>AWS documentation on target tracking, warm pools and lifecycle
+hooks; Karpenter, Cluster Autoscaler and KEDA project
+documentation.</li>
+<li>Netflix Tech Blog, Scryer predictive autoscaling posts, 2013.</li>
+<li>Google SRE book, chapters on handling overload and addressing
+cascading failures.</li>
+<li>Earlier readings on this site: load balancing, resilience patterns,
+job queues, connection pooling, realtime WebSockets, cell-based
+architecture, GC and tail latency.</li>
+</ul>
+<p><em>Verification note: the Slack timeline, signals, 1,200-server
+figure, provisioning limits and action items; the HPA formula, 0.1
+tolerance, 15-second sync period, readiness handling and missing-metric
+handling; and AWS predictive scaling’s 24-hour minimum, 14-day history,
+48-hour forecast, 6-hour refresh, forecast-only mode, no scale-in and
+maximum-of-policies rule were checked against the cited pages today. The
+HPA five-minute scale-down stabilization default, the conservative
+assumptions for missing metrics, the Scryer details, Karpenter’s
+history, warm pools, SnapStart/CRaC, and metric resolutions are from
+memory rather than re-checked today. The failure patterns and checklist
+are my synthesis.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/infrastructure.html">Infrastructure</a><a class="chip" href="/topics/case-study.html">Case Study</a><a class="chip" href="/topics/observability.html">Observability</a></div>
+          <div class="daynav"><a href="/reading/change-data-capture.html"><div class="kicker">← Older · Dec 31</div><div class="t">Change data capture: turning your database log into a stream</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
