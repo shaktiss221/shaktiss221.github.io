@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SSRF: when your server fetches what the attacker chooses · The Daily Commit</title>
+  <meta name="description" content="A deep dive on server-side request forgery. Covers what SSRF is and why cloud made it critical, where it hides (webhooks, link previews, document renderers, XML, OAuth discovery), what attackers reach (metadata services, internal APIs, localhost), the Capital One 2019 breach and the OCC&#x27;s $80 million penalty, AWS IMDSv2&#x27;s defences (PUT-initiated session tokens, X-Forwarded-For refusal, TTL 1) and its move to default, GCP and Azure header requirements, why deny lists and regexes fail (URL parser confusion, redirects, DNS rebinding, IPv6 and encodings), blind SSRF, OWASP Top 10 A10:2021, and layered defences.">
+  <script>try{var t=localStorage.getItem('dc-theme'),s=localStorage.getItem('dc-size');if(t)document.documentElement.dataset.theme=t;if(s)document.documentElement.style.setProperty('--read-size',s+'px')}catch(e){}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hdr"><div class="wrap hdr-in">
+      <a class="brand" href="/">The Daily Commit<i>.</i></a>
+      <nav class="nav" aria-label="Sections">
+        <a href="/">Today</a>
+        <a href="/reading/" aria-current="page">Archive</a>
+        <a href="/topics/">Topics</a>
+        <a href="/news/">AI News</a>
+        <a href="/ai-first/">AI First</a>
+      </nav>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="settings">Aa</button>
+        <div class="pop" id="settings" hidden>
+          <div><div class="kicker" style="margin-bottom:8px">Text size</div><div class="seg"><button type="button" data-size="17">S</button><button type="button" data-size="19">M</button><button type="button" data-size="21">L</button><button type="button" data-size="23">XL</button></div></div>
+          <div><div class="kicker" style="margin-bottom:8px">Theme</div><div class="swatches"><button type="button" class="swatch" data-theme-pick="paper" style="background:#f7f4ee;color:#25211c">Paper</button><button type="button" class="swatch" data-theme-pick="sepia" style="background:#f1e7d6;color:#3a2e21">Sepia</button><button type="button" class="swatch" data-theme-pick="night" style="background:#191714;color:#e9e3d8">Night</button></div></div>
+          <button type="button" class="mono muted" data-theme-pick="" style="text-align:left">Match my system</button>
+        </div>
+      </div>
+  </div></header>
+
+  <main>
+    <div class="progress"></div>
+    <div class="rbar"><div class="wrap rbar-in">
+      <a class="link-btn mono" href="/reading/" style="font-size:12px"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Archive</a>
+      <span class="mono muted now" data-now>SSRF: when your server fetches what the attacker chooses</span>
+      <button type="button" class="mono resume" data-resume hidden></button>
+      <span class="mono left"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-left>14 min left</span></span>
+    </div></div>
+    <div class="wrap reader-grid">
+      <nav class="toc" aria-label="Contents">
+        <div class="kicker" style="margin-bottom:12px">Contents</div>
+        <a href="#what-ssrf-is">What SSRF is</a><a href="#where-ssrf-hides">Where SSRF hides</a><a href="#case-study-capital-one-2019">Case study: Capital One,
+2019</a><a href="#hardening-the-metadata-service">Hardening the metadata
+service</a><a href="#why-deny-lists-fail">Why deny lists fail</a><a href="#defending-properly">Defending properly</a><a href="#testing-for-ssrf">Testing for SSRF</a><a href="#why-it-matters-more-in-cloud-and-microservice-systems">Why it
+matters more in cloud and microservice systems</a><a href="#key-takeaways">Key takeaways</a><a href="#discussion-questions">Discussion questions</a><a href="#sources">Sources</a>
+        <div class="mono muted" style="margin-top:18px" data-pct>0% · 14 min left</div>
+      </nav>
+      <article class="article" data-slug="ssrf-cloud-metadata" data-minutes="14">
+        <div class="kicker acc" style="margin-bottom:18px"><a href="/topics/security.html">Security</a> · January 2, 2027 · 14 min</div>
+        <h1>SSRF: when your server fetches what the attacker chooses</h1>
+        <p class="dek">A deep dive on server-side request forgery. Covers what SSRF is and why cloud made it critical, where it hides (webhooks, link previews, document renderers, XML, OAuth discovery), what attackers reach (metadata services, internal APIs, localhost), the Capital One 2019 breach and the OCC&#x27;s $80 million penalty, AWS IMDSv2&#x27;s defences (PUT-initiated session tokens, X-Forwarded-For refusal, TTL 1) and its move to default, GCP and Azure header requirements, why deny lists and regexes fail (URL parser confusion, redirects, DNS rebinding, IPv6 and encodings), blind SSRF, OWASP Top 10 A10:2021, and layered defences.</p>
+<p>Many applications have a feature that fetches a URL on a user’s
+behalf: preview this link, import an image from this address, send
+webhooks to this endpoint, render this page to PDF. Each of these makes
+your server act as a browser for whoever supplies the URL.
+<strong>Server-side request forgery (SSRF)</strong> is what happens when
+that URL points somewhere the attacker couldn’t reach directly but your
+server can: the cloud metadata service that hands out credentials, an
+internal admin API with no authentication, a Redis instance on
+localhost. SSRF used to be an obscure bug class. Cloud computing turned
+it into one of the most damaging, because every cloud VM has a metadata
+endpoint at a well-known address that returns temporary credentials for
+the machine’s role. The 2019 Capital One breach, which exposed data on
+about 100 million people in the United States, combined a misconfigured
+web application firewall, an SSRF, the metadata service and an
+over-privileged role. SSRF entered the OWASP Top 10 in 2021 as the
+community survey’s top concern. This reading explains how SSRF works,
+why naive defences fail, how cloud providers hardened metadata services,
+and how to build URL-fetching features safely.</p>
+<h2 id="what-ssrf-is">1. What SSRF is</h2>
+<p>The vulnerable pattern is simple:</p>
+<pre><code>url = request.params[&quot;url&quot;]
+response = http.get(url)
+return response.body</code></pre>
+<p>The server makes a request to a destination the attacker controls.
+What makes this dangerous is <strong>where the server sits</strong>.
+It’s inside your network, behind firewalls, with access to:</p>
+<ul>
+<li><strong>Cloud instance metadata</strong> at
+<code>169.254.169.254</code> (a link-local address reachable only from
+the machine itself), which returns instance details and, crucially,
+temporary credentials for the instance’s IAM role.</li>
+<li><strong>Internal services</strong> that trust the network: admin
+panels, service APIs without authentication, Kubernetes API servers,
+monitoring dashboards, Consul or etcd.</li>
+<li><strong>Localhost services</strong>: Redis, Memcached,
+Elasticsearch, debug endpoints and sidecars listening on
+<code>127.0.0.1</code>, often with no authentication at all.</li>
+<li><strong>Other protocols</strong>, if the HTTP client supports them:
+<code>file://</code> to read local files, <code>gopher://</code>
+(historically used to send arbitrary bytes to Redis or SMTP),
+<code>dict://</code>, <code>ftp://</code>.</li>
+</ul>
+<p>SSRF comes in two flavours. In <strong>basic</strong> (reflected)
+SSRF, the response comes back to the attacker, who can read the metadata
+credentials directly. In <strong>blind</strong> SSRF, the attacker sees
+nothing, or only timing or error differences, but can still trigger side
+effects (a <code>POST</code> to an internal admin API), scan the
+internal network by timing, or exfiltrate data through DNS lookups to a
+domain they control.</p>
+<h2 id="where-ssrf-hides">2. Where SSRF hides</h2>
+<p>Anywhere the server turns user input into an outbound request:</p>
+<ul>
+<li><strong>Webhooks</strong>: customers register endpoint URLs; your
+system calls them (the webhooks reading covers SSRF-safe delivery).</li>
+<li><strong>Link previews and unfurling</strong>: chat and social apps
+fetch pages to show titles and images.</li>
+<li><strong>Import from URL</strong>: avatars, images, CSV files, RSS
+feeds, calendar subscriptions.</li>
+<li><strong>Document and image processing</strong>: HTML-to-PDF
+renderers (headless browsers following <code>&lt;img&gt;</code>,
+<code>&lt;iframe&gt;</code> and CSS <code>url()</code> references), SVG
+rasterizers, office document converters, ImageMagick’s historical URL
+handling.</li>
+<li><strong>XML parsers</strong> with external entities enabled (XXE
+often becomes SSRF).</li>
+<li><strong>Protocol discovery</strong>: OAuth and OpenID Connect
+metadata URLs, JWKS URLs taken from tokens (<code>jku</code>,
+<code>x5u</code> headers), SAML metadata, federation endpoints.</li>
+<li><strong>Server-side integrations</strong>: “test connection” buttons
+for databases or SMTP servers, proxy features, URL shorteners, web
+scrapers.</li>
+<li><strong>Headers trusted by proxies</strong>: a <code>Host</code>
+header or <code>X-Forwarded-Host</code> used to build internal
+URLs.</li>
+</ul>
+<p>A notable real-world example is <strong>ProxyLogon</strong>
+(CVE-2021-26855), an SSRF in Microsoft Exchange Server exploited at
+scale in early 2021 as the first step of a chain that led to remote code
+execution.</p>
+<h2 id="case-study-capital-one-2019">3. Case study: Capital One,
+2019</h2>
+<figure class="diagram"><svg viewBox="0 0 760 420" role="img" aria-label="How server-side request forgery works and where to stop it. An attacker on the internet sends a URL to a feature of the application that fetches URLs, such as a webhook, link preview, PDF renderer or image import. The server, inside the trusted network, fetches it. Instead of a public site, the URL points at the cloud metadata service at 169.254.169.254, an internal admin API, or a service on localhost such as Redis. The response or its side effect returns to the attacker, for example temporary cloud credentials. Defences are layered: validate and allow-list the destination after DNS resolution, fetch through an egress proxy in an isolated network segment, require IMDSv2 session tokens with a hop limit of 1, and give the role least privilege so stolen credentials can do little." font-size="13"><defs><marker id="sf0102" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-axis)"></path></marker><marker id="sf0102r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--cds-chart-categorical-3)"></path></marker></defs>
+<text x="24" y="28" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Server-side request forgery: your server fetches what the attacker chooses</text>
+<text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">The server sits inside the trust boundary, so a URL it fetches can reach things the attacker never could directly.</text>
+<rect x="200" y="66" width="540" height="232" rx="10" fill="none" stroke="var(--cds-chart-axis)" stroke-dasharray="6 4"></rect>
+<text x="730" y="84" text-anchor="end" font-size="10.5" fill="var(--cds-text-secondary)">trusted network (VPC)</text>
+<rect x="24" y="130" width="150" height="80" rx="8" fill="var(--cds-chart-categorical-3)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-3)" stroke-width="1.2"></rect>
+<text x="99.0" y="150" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">Attacker</text>
+<text x="99.0" y="166" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">submits a URL:</text>
+<text x="99.0" y="179" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">http://169.254.169.254/</text>
+<text x="99.0" y="192" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">latest/meta-data/...</text>
+<rect x="230" y="120" width="170" height="100" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="315.0" y="140" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">App server</text>
+<text x="315.0" y="156" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">feature that fetches URLs:</text>
+<text x="315.0" y="169" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">webhooks, link previews,</text>
+<text x="315.0" y="182" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">PDF/image import, OAuth</text>
+<text x="315.0" y="195" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">discovery, XML parsers</text>
+<rect x="470" y="92" width="250" height="54" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="595.0" y="112" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">Cloud metadata</text>
+<text x="595.0" y="128" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">169.254.169.254: role credentials</text>
+<line x1="400" y1="170" x2="468" y2="119" stroke="var(--cds-chart-categorical-3)" stroke-width="1.4" marker-end="url(#sf0102r)"></line>
+<rect x="470" y="160" width="250" height="54" rx="8" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="595.0" y="180" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">Internal admin API</text>
+<text x="595.0" y="196" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">no auth: 'it is internal'</text>
+<line x1="400" y1="170" x2="468" y2="187" stroke="var(--cds-chart-categorical-3)" stroke-width="1.4" marker-end="url(#sf0102r)"></line>
+<rect x="470" y="228" width="250" height="54" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="595.0" y="248" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">localhost services</text>
+<text x="595.0" y="264" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">Redis, Elasticsearch, :8080 debug</text>
+<line x1="400" y1="170" x2="468" y2="255" stroke="var(--cds-chart-categorical-3)" stroke-width="1.4" marker-end="url(#sf0102r)"></line>
+<line x1="174" y1="160" x2="228" y2="160" stroke="var(--cds-chart-categorical-3)" stroke-width="1.4" marker-end="url(#sf0102r)"></line>
+<line x1="228" y1="188" x2="176" y2="188" stroke="var(--cds-chart-categorical-3)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#sf0102r)"></line>
+<text x="100" y="232" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">response or side effect</text>
+<text x="100" y="245" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">comes back (or is blind)</text>
+<text x="24" y="326" font-size="11.5" font-weight="600" fill="var(--cds-text-primary)">Defence in depth: each layer assumes the one before it fails</text>
+<rect x="24" y="338" width="166" height="62" rx="8" fill="var(--cds-chart-categorical-2)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-2)" stroke-width="1.2"></rect>
+<text x="107.0" y="358" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">1. Validate</text>
+<text x="107.0" y="374" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">allow-list scheme, host,</text>
+<text x="107.0" y="387" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">port; check IP after DNS</text>
+<rect x="202" y="338" width="166" height="62" rx="8" fill="var(--cds-chart-categorical-4)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-4)" stroke-width="1.2"></rect>
+<text x="285.0" y="358" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">2. Isolate</text>
+<text x="285.0" y="374" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">fetch via egress proxy</text>
+<text x="285.0" y="387" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">in its own segment</text>
+<rect x="380" y="338" width="166" height="62" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-1)" stroke-width="1.2"></rect>
+<text x="463.0" y="358" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">3. Harden metadata</text>
+<text x="463.0" y="374" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">IMDSv2 tokens (PUT),</text>
+<text x="463.0" y="387" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">hop limit 1</text>
+<rect x="558" y="338" width="166" height="62" rx="8" fill="var(--cds-chart-categorical-5)" fill-opacity="0.15" stroke="var(--cds-chart-categorical-5)" stroke-width="1.2"></rect>
+<text x="641.0" y="358" text-anchor="middle" font-size="12" font-weight="600" fill="var(--cds-text-primary)">4. Least privilege</text>
+<text x="641.0" y="374" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">stolen credentials</text>
+<text x="641.0" y="387" text-anchor="middle" font-size="10" fill="var(--cds-text-secondary)">can do very little</text>
+</svg></figure>
+<p>Capital One disclosed in July 2019 that an attacker had obtained data
+from credit card applications and accounts: roughly 100 million people
+in the United States and about 6 million in Canada, including around
+140,000 US Social Security numbers and 80,000 linked bank account
+numbers, according to the company’s announcement.</p>
+<p><strong>The chain</strong>, as described in court filings and later
+analyses:</p>
+<ol type="1">
+<li>Capital One ran a <strong>web application firewall</strong> (based
+on ModSecurity) on EC2. It was misconfigured in a way that let an
+outsider make it send requests to arbitrary destinations, an SSRF.</li>
+<li>The attacker used it to query the <strong>instance metadata
+service</strong> and retrieve temporary credentials for the WAF
+instance’s IAM role.</li>
+<li>The role had <strong>far more permission than a WAF needed</strong>,
+including listing and reading many S3 buckets.</li>
+<li>With those credentials, the attacker listed buckets and copied data
+out.</li>
+</ol>
+<p>The attacker, a former AWS employee, was convicted in 2022 of wire
+fraud and unauthorized access. The <strong>OCC</strong> (the US bank
+regulator) announced an <strong>$80 million civil money penalty</strong>
+on 6 August 2020. Notably, the regulator’s stated reasons weren’t about
+the specific bug: it said the bank had failed to establish effective
+risk assessment processes <strong>before migrating significant IT
+operations to the public cloud</strong>, and had failed to correct the
+deficiencies in a timely way. Capital One also settled a consumer class
+action.</p>
+<p><strong>Lessons:</strong> every link in the chain was ordinary. A
+misconfiguration allowed the SSRF; the metadata service gave out
+credentials to any local HTTP request; the role broke least privilege;
+and there was no alerting on an unusual principal listing and copying
+buckets. Breaking any link would have contained it.</p>
+<h2 id="hardening-the-metadata-service">4. Hardening the metadata
+service</h2>
+<p>The original <strong>IMDSv1</strong> answered any HTTP
+<code>GET</code> from the instance. That’s exactly what an SSRF can
+produce. In November 2019, a few months after the Capital One breach,
+AWS introduced <strong>IMDSv2</strong>, described by Colm MacCárthaigh
+in the AWS Security Blog post “Add defense in depth against open
+firewalls, reverse proxies, and SSRF vulnerabilities with enhancements
+to the EC2 Instance Metadata Service.”</p>
+<p>How IMDSv2 works:</p>
+<ol type="1">
+<li>Software first sends a <strong><code>PUT</code></strong> to
+<code>http://169.254.169.254/latest/api/token</code> with a header
+<code>X-aws-ec2-metadata-token-ttl-seconds</code> to start a session (up
+to six hours).</li>
+<li>The response is a <strong>session token</strong>, which must be sent
+in an <code>X-aws-ec2-metadata-token</code> header on subsequent
+metadata requests.</li>
+</ol>
+<p>Each part targets a specific failure mode, per the AWS post:</p>
+<ul>
+<li><strong>Open WAFs and SSRF:</strong> most SSRF bugs let an attacker
+control a URL for a <code>GET</code>, not choose the method and set
+custom headers. Requiring a <code>PUT</code> to start a session defeats
+the vast majority of WAF misconfigurations, because third-party WAFs
+rarely pass <code>PUT</code> requests. AWS argued that a
+<code>PUT</code> plus a secret token is strictly more effective than
+requiring only a static header.</li>
+<li><strong>Open reverse proxies:</strong> IMDSv2 <strong>won’t issue
+tokens to any request with an <code>X-Forwarded-For</code>
+header</strong>, which most proxies add.</li>
+<li><strong>Open layer-3 firewalls and NAT:</strong> token responses are
+sent with an IP packet <strong>TTL of 1</strong> by default (instead of
+a typical 64), so if an instance is misconfigured as a router, the token
+is dropped before it leaves the instance. This is configurable as the
+“hop limit”; containers on an instance may need it raised to 2, which
+reduces this protection.</li>
+</ul>
+<p>For years IMDSv2 was opt-in, and much software only knew v1. AWS has
+steadily moved the default. Per a November 2023 AWS News Blog post:
+Amazon Linux 2023 used IMDSv2 by default from March 2023; console Quick
+Start launches became IMDSv2-only in November 2023; newly released
+instance types from mid-2024 use only IMDSv2 by default; and AWS planned
+account-level default controls for early 2024. You can also enforce
+IMDSv2 with IAM condition keys and organization-wide service control
+policies, and CloudWatch exposes a metric for IMDSv1 calls so you can
+find stragglers.</p>
+<p><strong>Other clouds</strong> took the header route from the start:
+Google Cloud’s metadata server requires a
+<code>Metadata-Flavor: Google</code> header and rejects requests with
+<code>X-Forwarded-For</code>, and Azure’s Instance Metadata Service
+requires <code>Metadata: true</code>. These stop the simplest SSRFs
+(where the attacker controls only the URL) but not bugs that let the
+attacker set headers.</p>
+<p><strong>Kubernetes adds layers.</strong> Pods share the node’s
+network path to the metadata service unless blocked, so a compromised or
+SSRF-vulnerable pod can steal the node’s credentials. Block pod access
+to <code>169.254.169.254</code> with network policies, and give pods
+their own identities (EKS Pod Identity or IRSA, GKE Workload Identity),
+so the node role can be minimal.</p>
+<h2 id="why-deny-lists-fail">5. Why deny lists fail</h2>
+<p>The instinctive defence is to block “bad” destinations:
+<code>localhost</code>, <code>127.0.0.1</code>,
+<code>169.254.169.254</code>, <code>10.0.0.0/8</code>. It nearly always
+fails, because there are countless ways to express the same destination
+and the check usually happens on a string, not on what the client
+actually connects to. The OWASP guidance explicitly warns against
+relying on deny lists or regular expressions.</p>
+<p><strong>Alternative encodings of an IP:</strong> <code>127.1</code>,
+<code>2130706433</code> (decimal), <code>0x7f000001</code> (hex),
+<code>0177.0.0.1</code> (octal), <code>[::1]</code>,
+<code>[::ffff:127.0.0.1]</code> (IPv4-mapped IPv6), <code>0.0.0.0</code>
+(which reaches localhost on many systems), and for metadata
+<code>[fd00:ec2::254]</code> (the IPv6 IMDS address on Nitro
+instances).</p>
+<p><strong>DNS names that resolve internally:</strong>
+<code>metadata.google.internal</code>, any internal hostname, or an
+attacker’s domain with an A record pointing at <code>127.0.0.1</code> or
+<code>169.254.169.254</code>. Public services exist that resolve
+arbitrary embedded IPs, which makes this trivial.</p>
+<p><strong>Redirects:</strong> the attacker supplies
+<code>https://attacker.example/</code> which passes validation and
+responds with <code>302 Location: http://169.254.169.254/...</code>. If
+the HTTP client follows redirects automatically, validation of the
+original URL is meaningless.</p>
+<p><strong>DNS rebinding and TOCTOU:</strong> the application resolves
+the hostname, checks the IP is public, then the HTTP library resolves it
+<em>again</em> to connect. An attacker’s DNS server with a zero TTL
+answers with a public IP the first time and <code>127.0.0.1</code> the
+second. Any design that validates one resolution and connects using
+another is vulnerable.</p>
+<p><strong>URL parser confusion:</strong> Orange Tsai’s Black Hat USA
+2017 talk, “A New Era of SSRF: Exploiting URL Parser in Trending
+Programming Languages!”, showed that different libraries parse the same
+URL differently. A URL like <code>http://expected.com@evil.com/</code>
+or one with unusual backslashes, encoded characters or multiple
+<code>@</code> and <code>#</code> signs can make a validation library
+see one host while the HTTP client connects to another. If validation
+and fetching use different parsers, there’s room for disagreement.</p>
+<p><strong>Protocol smuggling:</strong> if the client supports
+<code>gopher://</code>, <code>file://</code> or others, an attacker can
+bypass HTTP-specific defences entirely. Even with HTTP only, CRLF
+injection in older clients allowed attackers to inject headers or whole
+requests.</p>
+<h2 id="defending-properly">6. Defending properly</h2>
+<p>Defence needs several layers, each assuming the others may fail.
+OWASP’s A10:2021 entry groups its advice into network-layer and
+application-layer controls; this is an expanded version.</p>
+<p><strong>Application layer</strong></p>
+<ol type="1">
+<li><strong>Avoid the feature if you can.</strong> Can users upload a
+file instead of giving a URL? Can you fetch from a fixed set of partner
+domains?</li>
+<li><strong>Use a positive allow list</strong> where possible: allowed
+schemes (<code>https</code> only), ports (443), and destinations. For
+arbitrary public URLs (webhooks, link previews) where an allow list is
+impossible, enforce “public internet only” properly (below).</li>
+<li><strong>Validate the resolved IP, and connect to that IP.</strong>
+Resolve the hostname yourself, reject any address in private, loopback,
+link-local, multicast, reserved, unique-local IPv6 or IPv4-mapped
+ranges, then make the connection to <em>that exact IP</em> (with the
+original hostname for TLS SNI and the <code>Host</code> header). Better
+still, enforce the check at connection time in the HTTP client’s dialer,
+so every connection including retries and redirects is checked.
+Libraries exist for this in most languages, and Stripe’s open source
+<strong>Smokescreen</strong> egress proxy does it as a service.</li>
+<li><strong>Disable redirects</strong>, or re-validate every hop with
+the same connection-time check.</li>
+<li><strong>Restrict protocols</strong> to HTTP and HTTPS in the client
+configuration.</li>
+<li><strong>Don’t return raw responses.</strong> For a link preview,
+return the extracted title and image, not the body. Normalize error
+messages so the attacker can’t map internal ports from timing or error
+differences.</li>
+<li><strong>Set timeouts and size limits</strong> to stop slow-loris
+style resource exhaustion and enormous responses.</li>
+<li><strong>Lock down renderers.</strong> Headless browsers and document
+converters should run in sandboxes with no network access except through
+the egress proxy, and with <code>file://</code> disabled.</li>
+</ol>
+<p><strong>Network layer</strong></p>
+<ol type="1">
+<li><strong>Isolate URL-fetching code.</strong> Run fetchers in a
+separate service or network segment whose only route out is to the
+public internet, through an <strong>egress proxy</strong> that enforces
+the IP rules. Then even a bypass of the application check lands in a
+network with nothing valuable to reach.</li>
+<li><strong>Deny by default internally.</strong> Firewalls, security
+groups and Kubernetes network policies should allow only the flows each
+service needs; OWASP also suggests an owner and lifecycle for firewall
+rules and logging both accepted and blocked flows.</li>
+<li><strong>Block metadata access</strong> from anything that doesn’t
+need it (most containers don’t), and require IMDSv2 everywhere.</li>
+<li><strong>Authenticate internal services.</strong> “It’s only
+reachable internally” isn’t authentication. Zero trust and mTLS (see the
+mTLS reading) mean a request from the fetcher service is rejected by the
+admin API regardless of network path.</li>
+</ol>
+<p><strong>Blast radius</strong></p>
+<ol type="1">
+<li><strong>Least privilege for instance roles.</strong> The Capital One
+WAF role didn’t need to read S3 buckets. IAM Access Analyzer and
+last-accessed data help trim roles to what’s used.</li>
+<li><strong>Scope credentials.</strong> AWS supports condition keys that
+restrict where instance credentials can be used from, such as requiring
+requests to come from within the expected VPC, which makes exfiltrated
+credentials far less useful.</li>
+<li><strong>Detect misuse.</strong> Alert when instance role credentials
+are used from outside your network (GuardDuty has findings for
+exfiltrated instance credentials), and on unusual patterns like a WAF
+role listing every bucket.</li>
+</ol>
+<h2 id="testing-for-ssrf">7. Testing for SSRF</h2>
+<ul>
+<li><strong>Inventory</strong> every feature that fetches a URL,
+including indirect ones (renderers, parsers, discovery URLs). These are
+the entry points.</li>
+<li><strong>Use out-of-band detection.</strong> Point candidate inputs
+at a domain you control and watch for DNS lookups and HTTP requests;
+tools like Burp Collaborator and interactsh automate this for blind
+SSRF.</li>
+<li><strong>Try the bypass catalogue</strong>: alternative IP encodings,
+IPv6, redirects, DNS rebinding, parser confusion, other protocols.</li>
+<li><strong>Test from the network’s point of view:</strong> can the
+fetcher reach metadata? Internal services? Can pods reach the node’s
+metadata endpoint?</li>
+<li><strong>Include SSRF in threat models</strong> for new features that
+take URLs, and in code review checklists.</li>
+</ul>
+<h2 id="why-it-matters-more-in-cloud-and-microservice-systems">8. Why it
+matters more in cloud and microservice systems</h2>
+<p>SSRF’s impact has grown with architecture trends:</p>
+<ul>
+<li><strong>Metadata credentials</strong> turn a read-only fetch bug
+into cloud account access.</li>
+<li><strong>Microservices</strong> mean many internal HTTP APIs, some
+assuming that the network is trusted.</li>
+<li><strong>Service meshes and sidecars</strong> expose admin ports on
+localhost (Envoy’s admin interface, for example) that should never be
+reachable from application-controlled requests.</li>
+<li><strong>Serverless and containers</strong> may expose credentials
+through environment variables or local endpoints (ECS task metadata at
+<code>169.254.170.2</code>, for example), which <code>file://</code> or
+localhost SSRF can reach.</li>
+<li><strong>Integrations everywhere</strong>: webhooks, OAuth, import
+features and AI agents that browse URLs on users’ behalf all create new
+fetch surfaces. An LLM tool that fetches URLs is an SSRF surface like
+any other, and needs the same egress controls.</li>
+</ul>
+<p>OWASP’s 2021 data showed a relatively low incidence rate (2.72%) but
+above-average testing coverage and high exploit and impact ratings, and
+it was the top item in the community survey. That combination, uncommon
+but severe, is typical of SSRF.</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>SSRF makes your server fetch a URL the attacker chooses, reaching
+metadata services, internal APIs and localhost services the attacker
+can’t reach directly.</li>
+<li>It hides in webhooks, link previews, imports, document renderers,
+XML parsers and discovery URLs; inventory these features.</li>
+<li>Capital One 2019: a misconfigured WAF, SSRF to IMDSv1, an
+over-privileged role and S3 access. The OCC’s $80 million penalty cited
+weak risk assessment before moving to the cloud.</li>
+<li>IMDSv2 requires a <code>PUT</code>-initiated session token, refuses
+requests with <code>X-Forwarded-For</code>, and sends tokens with TTL 1;
+AWS has moved it towards the default since 2023. GCP and Azure require
+metadata headers.</li>
+<li>Deny lists and regexes fail against encodings, internal DNS,
+redirects, DNS rebinding and parser confusion.</li>
+<li>Defend in layers: allow lists or connection-time IP checks, no
+redirects, HTTP(S) only, no raw responses, isolated fetchers behind an
+egress proxy, deny-by-default networks, authenticated internal services,
+IMDSv2, least-privilege roles and credential-misuse detection.</li>
+</ul>
+<h2 id="discussion-questions">Discussion questions</h2>
+<ol type="1">
+<li>List every feature in your product that fetches a URL supplied or
+influenced by a user. Which of them could reach your cloud metadata
+service today?</li>
+<li>Are all your instances and node groups enforcing IMDSv2? How would
+you find any that aren’t, and which software might break?</li>
+<li>If an attacker obtained your web tier’s instance credentials, what
+could they do? What’s the smallest change that would shrink that?</li>
+<li>Your webhook system validates that the hostname resolves to a public
+IP before sending. Describe how DNS rebinding could bypass it, and how
+you’d fix the design.</li>
+<li>Which internal services do you rely on network location to protect?
+What would it take to require authentication for them?</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>AWS Security Blog, Colm MacCárthaigh, “Add defense in depth against
+open firewalls, reverse proxies, and SSRF vulnerabilities with
+enhancements to the EC2 Instance Metadata Service,” 19 November 2019.
+https://aws.amazon.com/blogs/security/defense-in-depth-open-firewalls-reverse-proxies-ssrf-vulnerabilities-ec2-instance-metadata-service/</li>
+<li>AWS News Blog, Jeff Barr, “Amazon EC2 Instance Metadata Service
+IMDSv2 by default,” November 2023.
+https://aws.amazon.com/blogs/aws/amazon-ec2-instance-metadata-service-imdsv2-by-default</li>
+<li>OCC News Release 2020-101, “OCC Assesses $80 Million Civil Money
+Penalty Against Capital One,” 6 August 2020.
+https://www.occ.treas.gov/news-issuances/news-releases/2020/nr-occ-2020-101.html</li>
+<li>OWASP Top 10:2021, A10 Server-Side Request Forgery.
+https://top10.owasp.org/2021/A10_2021-Server-Side_Request_Forgery_(SSRF)/</li>
+<li>OWASP Server-Side Request Forgery Prevention Cheat Sheet.</li>
+<li>Orange Tsai, “A New Era of SSRF: Exploiting URL Parser in Trending
+Programming Languages!”, Black Hat USA 2017.</li>
+<li>Capital One’s July 2019 cyber incident announcement; US Department
+of Justice releases on the case.</li>
+<li>Microsoft Security Response Center guidance on Exchange Server
+vulnerabilities (CVE-2021-26855), March 2021.</li>
+<li>Google Cloud and Azure documentation on their instance metadata
+services; Stripe’s Smokescreen project.</li>
+<li>Earlier readings on this site: webhooks, mTLS and workload identity,
+secrets management, API keys and machine authentication, browser
+security model, Log4Shell.</li>
+</ul>
+<p><em>Verification note: the IMDSv2 mechanism and its defences (PUT,
+token headers, six-hour sessions, X-Forwarded-For refusal, TTL 1) and
+the post’s author and date; the 2023 to 2024 IMDSv2 default changes; the
+OCC penalty date, amount and stated reasons; and OWASP A10’s incidence
+rate, CWE mapping, survey ranking and prevention advice were checked
+against the cited pages today. The Capital One victim counts, the WAF
+and S3 details and the 2022 conviction, ProxyLogon, Orange Tsai’s talk
+title, GCP and Azure header names, IPv6 and ECS metadata addresses,
+GuardDuty findings and Smokescreen are from memory rather than
+re-checked today. The layered defence list is my synthesis of OWASP
+guidance and common practice.</em></p>
+
+        <div class="end-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="big">You reached the end.</div>
+          <button type="button" class="btn btn-solid" data-mark hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Mark as read</span></button></div>
+          <div class="chips" style="margin-top:14px"><span class="kicker" style="align-self:center;margin-right:4px">Filed under</span><a class="chip" href="/topics/security.html">Security</a><a class="chip" href="/topics/apis.html">APIs</a><a class="chip" href="/topics/infrastructure.html">Infrastructure</a></div>
+          <div class="daynav"><a href="/reading/autoscaling.html"><div class="kicker">← Older · Jan 1</div><div class="t">Autoscaling: control loops, lag, and how it goes wrong</div></a><a href="/news/"><div class="kicker">Also today →</div><div class="t">AI News: 15 stories</div></a></div>
+        </div>
+      </article>
+      <aside class="reader-aside"></aside>
+    </div>
+  </main>
+
+  <footer class="ftr"><div class="wrap">
+    <span class="name">The Daily Commit<span style="color:var(--accent)">.</span></span>
+    <span class="mono muted">Deep dives on how systems work, plus the AI news.</span>
+  </div></footer>
+  <script src="/site.js"></script>
+  <script data-goatcounter="https://shaktiss221.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
